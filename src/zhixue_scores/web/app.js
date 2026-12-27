@@ -309,7 +309,7 @@ function renderChart(el, option) {
 function lineOption(points, unit) {
   const labels = points.map((p) => (p.date || '').slice(5, 10) || shortName(p.name, 8));
   return {
-    grid: { left: 46, right: 18, top: 24, bottom: 30 },
+    grid: { left: 52, right: 20, top: 22, bottom: 30 },
     tooltip: {
       trigger: 'axis',
       formatter: (params) => {
@@ -332,10 +332,8 @@ function lineOption(points, unit) {
     yAxis: {
       type: 'value',
       scale: true,
-      name: unit || '',
-      nameTextStyle: { color: '#8a94a6' },
       splitLine: { lineStyle: { color: '#eef1f7' } },
-      axisLabel: { color: '#8a94a6', fontSize: 11 },
+      axisLabel: { color: '#8a94a6', fontSize: 11, formatter: unit === '%' ? '{value}%' : '{value}' },
     },
     series: [{
       type: 'line',

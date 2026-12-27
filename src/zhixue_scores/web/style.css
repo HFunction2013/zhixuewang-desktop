@@ -178,7 +178,7 @@ input, textarea, select { font-family: inherit; font-size: 14px; }
 .mini-score small { color: var(--ink-3); font-weight: 500; }
 
 /* ---------- login overlay ---------- */
-.overlay { position: fixed; inset: 0; background: radial-gradient(1000px 600px at 20% 10%, #dfe6ff 0%, rgba(243, 245, 251, .96) 55%, #f3f5fb 100%); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 20px; }
+.overlay { position: fixed; inset: 0; background: radial-gradient(1000px 620px at 18% 8%, #dfe6ff 0%, #eef1fa 58%, #f3f5fb 100%); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 20px; }
 .login-card { width: 480px; max-width: 100%; max-height: calc(100vh - 40px); overflow-y: auto; background: #fff; border-radius: 20px; box-shadow: 0 24px 60px rgba(23, 32, 51, .16); padding: 26px 28px 24px; }
 .login-head { display: flex; gap: 14px; align-items: center; margin-bottom: 20px; }
 .brand-logo.big svg { border-radius: 13px; box-shadow: 0 8px 18px rgba(79, 110, 247, .4); }

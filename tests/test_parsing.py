@@ -170,3 +170,10 @@ def test_normalize_error_book():
     assert items[0]["imageAnswer"] == ["https://example.com/ans.jpg"]
     assert items[0]["contentHtml"] == "<p>题目</p>"
     assert normalize_error_book({}) == []
+
+def test_normalize_report_item_reads_homework_type_dict():
+    item = {"examId": "h2", "examName": "英语作业", "homeWorkTypeDTO": {"typeName": "自由出题", "typeCode": 105}}
+    out = normalize_report_item(item, "homework")
+    assert out["typeName"] == "自由出题"
+    item2 = {"examId": "h3", "examName": "语文作业", "examType": {"typeName": "题库练习"}}
+    assert normalize_report_item(item2, "homework")["typeName"] == "题库练习"

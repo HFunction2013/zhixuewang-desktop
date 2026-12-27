@@ -102,11 +102,11 @@ def normalize_report_item(item: dict[str, Any], kind: str) -> dict[str, Any]:
     exam_type = _first(item, "examType", "reportType", "typeName", "homeworkTypeName", default="")
     if isinstance(exam_type, dict):
         exam_type = _first(exam_type, "typeName", "name", "typeCode", "code", default="")
-    type_name = str(_first(item, "homeWorkTypeDTO", default="") or "")
-    if type_name:
-        dto = _json_maybe(type_name)
-        if isinstance(dto, dict):
-            exam_type = dto.get("typeName") or exam_type
+    type_dto = _first(item, "homeWorkTypeDTO", "homeWorkTypeDto", "homeworkType")
+    if isinstance(type_dto, str) and type_dto.strip():
+        type_dto = _json_maybe(type_dto)
+    if isinstance(type_dto, dict):
+        exam_type = type_dto.get("typeName") or type_dto.get("name") or exam_type
 
     return {
         "id": exam_id,
