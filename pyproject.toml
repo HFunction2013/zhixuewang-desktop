@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zhixuewang-desktop"
+version = "1.0.0"
+description = "Windows desktop app: view, chart and export your own Zhixuewang (智学网) exam and homework scores"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+keywords = ["zhixuewang", "zhixue", "智学网", "scores", "desktop"]
+dependencies = [
+    "requests>=2.31.0",
+    "openpyxl>=3.1.2",
+    "playwright>=1.44.0",
+    "pywebview>=5.3; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+zhixue-scores = "zhixue_scores.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+zhixue_scores = ["web/*"]

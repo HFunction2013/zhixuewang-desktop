@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>智学网成绩助手</title>
+<link rel="icon" href="favicon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo">
+        <svg viewBox="0 0 48 48" width="36" height="36" aria-hidden="true">
+          <rect x="4" y="4" width="40" height="40" rx="12" fill="#4f6ef7"/>
+          <path d="M13 31V21" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+          <path d="M21 31V14" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+          <path d="M29 31V18" stroke="#a5b8ff" stroke-width="4" stroke-linecap="round"/>
+          <path d="M36 31V11" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <div class="brand-title">智学网成绩助手</div>
+        <div class="brand-sub">Zhixue Scores</div>
+      </div>
+    </div>
+    <nav class="nav" id="nav">
+      <button class="nav-item active" data-view="overview">
+        <svg viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
+        <span>总览</span>
+      </button>
+      <button class="nav-item" data-view="exams">
+        <svg viewBox="0 0 24 24"><path d="M19 3h-4.18C14.4 1.84 13.3 1 12 1s-2.4.84-2.82 2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-7 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2zm2 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/></svg>
+        <span>考试</span>
+      </button>
+      <button class="nav-item" data-view="homeworks">
+        <svg viewBox="0 0 24 24"><path d="M18 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-3 8h-3v1.5h2.5a1 1 0 0 1 0 2H12v1h3a1 1 0 0 1 0 2h-3v1h-2v-1H8a1 1 0 0 1 0-2h1v-1H8a1 1 0 0 1-2 0V9a1 1 0 0 1 1-1h6a1 1 0 0 1 0 2h-2z"/></svg>
+        <span>作业</span>
+      </button>
+      <button class="nav-item" data-view="trends">
+        <svg viewBox="0 0 24 24"><path d="M3.5 18.5l6-6 4 4L22 6.92 20.59 5.5l-7.09 7.99-4-4L2 17.09z"/></svg>
+        <span>成绩趋势</span>
+      </button>
+    </nav>
+    <div class="sidebar-footer">
+      <div>数据来源：智学网</div>
+      <div>仅在本机保存你的登录状态</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="page-title" id="pageTitle">总览</div>
+      <div class="top-actions">
+        <div class="user-chip" id="userChip" style="display:none">
+          <div class="avatar" id="userAvatar">学</div>
+          <div class="user-meta">
+            <div class="user-name" id="userName"></div>
+            <div class="user-school" id="userSchool"></div>
+          </div>
+        </div>
+        <button class="btn ghost hidden" id="refreshBtn" title="重新从智学网同步成绩">
+          <span class="spin hidden" id="refreshSpin"></span><span id="refreshLabel">刷新数据</span>
+        </button>
+        <button class="btn ghost hidden" id="logoutBtn">退出登录</button>
+      </div>
+    </header>
+
+    <!-- 总览 -->
+    <section class="view active" id="view-overview">
+      <div class="hello-card" id="helloCard">
+        <div>
+          <div class="hello-title" id="helloTitle">你好</div>
+          <div class="hello-sub" id="helloSub">正在读取你的成绩…</div>
+        </div>
+        <div class="hello-badge" id="helloBadge">—</div>
+      </div>
+      <div class="stat-grid">
+        <div class="stat-card">
+          <div class="stat-label">考试次数</div>
+          <div class="stat-value" id="statExamCount">—</div>
+          <div class="stat-foot" id="statExamFoot"></div>
+        </div>
+        <div class="stat-card accent">
+          <div class="stat-label">最近一次考试</div>
+          <div class="stat-value" id="statLastExam">—</div>
+          <div class="stat-foot" id="statLastExamFoot"></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">最近一次作业</div>
+          <div class="stat-value" id="statLastHw">—</div>
+          <div class="stat-foot" id="statLastHwFoot"></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">考试平均得分率</div>
+          <div class="stat-value" id="statAvgRate">—</div>
+          <div class="stat-foot" id="statAvgRateFoot"></div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h3>总分走势</h3><span class="card-note">按考试时间排序 · 得分率</span></div>
+          <div class="chart" id="overviewTrendChart"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>最近一次考试各科得分率</h3><span class="card-note" id="overviewExamName"></span></div>
+          <div class="chart" id="overviewSubjectChart"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>最近作业</h3><button class="link-btn" data-goto="homeworks">查看全部 →</button></div>
+        <div id="overviewHomeworkList" class="mini-list"></div>
+      </div>
+    </section>
+
+    <!-- 考试 -->
+    <section class="view" id="view-exams">
+      <div class="toolbar">
+        <div class="toolbar-info" id="examToolbarInfo"></div>
+        <div class="toolbar-actions">
+          <button class="btn" id="exportExamXlsx">导出 Excel</button>
+          <button class="btn" id="exportExamCsv">导出 CSV</button>
+        </div>
+      </div>
+      <div class="card table-card">
+        <table class="table" id="examTable">
+          <thead>
+            <tr><th>考试名称</th><th>考试时间</th><th class="num">总分</th><th class="num">满分</th><th>得分率</th><th class="num">科目数</th><th></th></tr>
+          </thead>
+          <tbody id="examTableBody"></tbody>
+        </table>
+        <div class="empty hidden" id="examEmpty">还没有考试记录</div>
+      </div>
+    </section>
+
+    <!-- 作业 -->
+    <section class="view" id="view-homeworks">
+      <div class="toolbar">
+        <div class="toolbar-info" id="hwToolbarInfo"></div>
+        <div class="toolbar-actions">
+          <button class="btn" id="exportHwXlsx">导出 Excel</button>
+          <button class="btn" id="exportHwCsv">导出 CSV</button>
+        </div>
+      </div>
+      <div class="card table-card">
+        <table class="table" id="hwTable">
+          <thead>
+            <tr><th>作业名称</th><th>科目</th><th>布置时间</th><th class="num">得分</th><th class="num">满分</th><th>得分率</th><th>类型</th><th></th></tr>
+          </thead>
+          <tbody id="hwTableBody"></tbody>
+        </table>
+        <div class="empty hidden" id="hwEmpty">还没有作业记录</div>
+      </div>
+    </section>
+
+    <!-- 趋势 -->
+    <section class="view" id="view-trends">
+      <div class="toolbar">
+        <div class="toolbar-info">选择科目与指标，查看历次考试成绩变化</div>
+        <div class="toolbar-actions">
+          <select class="select" id="trendSubject"><option value="总分">总分</option></select>
+          <select class="select" id="trendMetric">
+            <option value="rate">得分率（%）</option>
+            <option value="score">原始分数</option>
+          </select>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3 id="trendTitle">总分走势</h3><span class="card-note" id="trendNote"></span></div>
+        <div class="chart chart-lg" id="trendChart"></div>
+      </div>
+      <div class="stat-grid" id="trendStats"></div>
+    </section>
+  </main>
+</div>
+
+<!-- 登录遮罩 -->
+<div class="overlay" id="loginOverlay">
+  <div class="login-card">
+    <div class="login-head">
+      <div class="brand-logo big">
+        <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">
+          <rect x="4" y="4" width="40" height="40" rx="12" fill="#4f6ef7"/>
+          <path d="M13 31V21" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+          <path d="M21 31V14" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+          <path d="M29 31V18" stroke="#a5b8ff" stroke-width="4" stroke-linecap="round"/>
+          <path d="M36 31V11" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div>
+        <div class="login-title">登录智学网</div>
+        <div class="login-sub">登录后即可查看你本人每一次考试和作业的成绩</div>
+      </div>
+    </div>
+    <div class="tabs" id="loginTabs">
+      <button class="tab active" data-tab="password">账号密码登录</button>
+      <button class="tab" data-tab="cookie">Cookie 登录</button>
+    </div>
+
+    <div class="tab-panel active" id="tab-password">
+      <label class="field"><span>智学网账号</span>
+        <input type="text" id="loginUsername" placeholder="手机号 / 准考证号 / 用户名" autocomplete="username">
+      </label>
+      <label class="field"><span>密码</span>
+        <input type="password" id="loginPassword" placeholder="智学网登录密码" autocomplete="current-password">
+      </label>
+      <button class="btn primary block" id="passwordLoginBtn">登录（会打开浏览器完成验证）</button>
+      <p class="hint">点击登录后会弹出一个浏览器窗口并自动填好账号密码，你只需要在窗口里完成滑块 / 图形验证；登录成功后窗口会自动关闭。如果自动填充失败，也可以直接在这个窗口里手动登录。</p>
+    </div>
+
+    <div class="tab-panel" id="tab-cookie">
+      <label class="field"><span>网页端 Cookie</span>
+        <textarea id="loginCookie" rows="5" placeholder="在浏览器登录 www.zhixue.com 后，复制请求里的 Cookie 整行内容粘贴到这里"></textarea>
+      </label>
+      <button class="btn primary block" id="cookieLoginBtn">使用 Cookie 登录</button>
+      <details class="help">
+        <summary>怎么获取 Cookie？</summary>
+        <ol>
+          <li>用 Edge / Chrome 打开 <b>www.zhixue.com</b> 并登录。</li>
+          <li>按 <b>F12</b> 打开开发者工具，切换到 <b>网络（Network）</b> 面板，刷新页面。</li>
+          <li>点开左侧任意一条请求，在 <b>请求标头（Request Headers）</b> 中找到 <b>Cookie</b>，复制整行的值粘贴到上面。</li>
+        </ol>
+        <p>或者：在开发者工具 <b>控制台（Console）</b> 里运行下面这行代码，Cookie 会自动复制到剪贴板：</p>
+        <pre class="code" id="cookieBookmarklet">javascript:(function(){var t=document.createElement('textarea');t.value=document.cookie;document.body.appendChild(t);t.select();document.execCommand('copy');document.body.removeChild(t);alert('Cookie 已复制');})()</pre>
+        <button class="btn small" id="copyBookmarkletBtn">复制这段代码</button>
+      </details>
+    </div>
+    <div class="login-error hidden" id="loginError"></div>
+  </div>
+</div>
+
+<!-- 侧边详情抽屉 -->
+<div class="drawer-mask hidden" id="drawerMask"></div>
+<aside class="drawer" id="drawer">
+  <div class="drawer-head">
+    <div>
+      <div class="drawer-title" id="drawerTitle"></div>
+      <div class="drawer-sub" id="drawerSub"></div>
+    </div>
+    <button class="icon-btn" id="drawerClose" title="关闭">✕</button>
+  </div>
+  <div class="drawer-body" id="drawerBody"></div>
+</aside>
+
+<!-- 通用弹窗 -->
+<div class="modal-mask hidden" id="modalMask">
+  <div class="modal">
+    <div class="modal-head">
+      <div class="modal-title" id="modalTitle"></div>
+      <button class="icon-btn" id="modalClose" title="关闭">✕</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="echarts.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
