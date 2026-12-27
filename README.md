@@ -16,6 +16,18 @@ Windows 桌面小工具：登录你自己的智学网账号，查看、趋势分
 - **成绩趋势**：选择总分或任意科目，查看得分率 / 原始分数随考试的变化，以及最高、最低、平均分。
 - **导出**：一键导出 Excel（`.xlsx`）或 CSV，文件保存在 `%APPDATA%\ZhixueScores\exports\`，可直接打开所在文件夹。
 
+## 界面预览
+
+| 总览 | 考试详情 |
+| --- | --- |
+| ![总览](docs/screenshots/overview.png) | ![考试详情](docs/screenshots/exam-detail.png) |
+
+| 答题详情 | 成绩趋势 | 登录 |
+| --- | --- | --- |
+| ![答题详情](docs/screenshots/paper-detail.png) | ![成绩趋势](docs/screenshots/trends.png) | ![登录](docs/screenshots/login.png) |
+
+（截图使用演示数据）
+
 ## 下载使用
 
 到 [Releases](../../releases) 下载最新的 `ZhixueScores.exe`，双击运行即可（Windows 10 / 11 64 位）。
