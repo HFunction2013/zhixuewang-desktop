@@ -11,7 +11,12 @@ Windows 桌面小工具：登录你自己的智学网账号，查看、趋势分
   - Cookie 登录：在浏览器登录智学网网页版后，把 Cookie 粘贴进软件即可（最稳定）。
 - **总览**：考了几次、最近一次考试 / 作业得分、平均得分率、总分走势、最近一次考试各科得分率。
 - **考试**：按时间倒序列出全部考试，点开可看总分、各科得分 / 满分 / 得分率 / 排名。
-- **作业**：列出全部作业及得分，点开可看科目明细。
+- **作业**：列出全部作业及得分，点开可看科目明细。家长账号的作业列表走智学网 H5 报告页的 `reportList/baseInfo` + `getUserExamList?reportType=homework` 接口（`zxbReport` 对家长账号返回 40210）。
+- **学情报告**（对齐智学网手机 App 的「学情报告」）：选择一次考试或作业即可查看
+  - 主报告：总分 / 满分 / 得分率、各科得分与等第标签（如「很赞」「偏科」）；
+  - 学科诊断：发挥水平条形图、诊断点评（如「尽管生物学不错，但英语附加有些偏科哦」）；
+  - 成绩等第趋势：班级 / 年级两档等第（A/B/C/D/E）变化；
+  - 单科「学科报告」：知识点权重与掌握程度、本科等第趋势、逐题得分与我的答案 / 正确答案 / 解析、答题卡原图。
 - **答题详情**：每科可进一步查看逐题得分、错题解析（题目 / 我的答案 / 正确答案 / 解析）、已批改答题卡图片。
 - **成绩趋势**：选择总分或任意科目，查看得分率 / 原始分数随考试的变化，以及最高、最低、平均分。
 - **导出**：一键导出 Excel（`.xlsx`）或 CSV，文件保存在 `%APPDATA%\ZhixueScores\exports\`，可直接打开所在文件夹。
@@ -26,7 +31,11 @@ Windows 桌面小工具：登录你自己的智学网账号，查看、趋势分
 | --- | --- | --- |
 | ![答题详情](docs/screenshots/paper-detail.png) | ![成绩趋势](docs/screenshots/trends.png) | ![登录](docs/screenshots/login.png) |
 
-（截图使用演示数据）
+| 学情报告 | 学科报告（知识点 / 逐题答案 / 答题卡） |
+| --- | --- |
+| ![学情报告](docs/screenshots/study-report.png) | ![学科报告](docs/screenshots/study-paper.png) |
+
+（前五张截图使用演示数据；学情报告两张为真实账号数据，已做匿名处理）
 
 ## 下载使用
 
@@ -76,7 +85,7 @@ pyinstaller --noconfirm --clean packaging/zhixue-scores.spec
 src/zhixue_scores/
   api_client.py      # 智学网 HTTP 客户端（Cookie + XToken 签名、zxbReport / zhixuebao 接口）
   login_browser.py   # Playwright 驱动系统 Edge / Chrome 完成账号密码登录
-  service.py         # 登录态管理、考试/作业/答题详情聚合、趋势计算、本地缓存
+  service.py         # 登录态管理、考试/作业/答题详情聚合、学情报告（诊断/知识点/等第趋势/逐题答案）、本地缓存
   exporter.py        # Excel / CSV 导出
   server.py          # 127.0.0.1 本地 JSON API 与静态页面
   web/               # 前端页面（原生 JS + ECharts，全部本地资源，无外网依赖）

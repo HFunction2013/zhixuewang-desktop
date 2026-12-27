@@ -303,6 +303,50 @@ class ZhixueClient:
             data={"examId": exam_id, "token": self.get_xtoken()},
         )
 
+    def get_paper_analysis(self, exam_id: str, paper_id: str) -> dict[str, Any]:
+        """Per-topic answers / analysis. The ``result`` field is a JSON string in the API."""
+        result = self._request_json(
+            "GET",
+            "/zxbReport/report/getPaperAnalysis",
+            params={"examId": exam_id, "paperId": paper_id, "token": self.get_xtoken()},
+            timeout=45,
+        )
+        inner = result.get("_value") if isinstance(result, dict) and "_value" in result else result
+        if isinstance(inner, str):
+            try:
+                inner = json.loads(inner)
+            except ValueError:
+                inner = {}
+        return inner if isinstance(inner, dict) else {}
+
+    def get_exam_points(self, exam_id: str, paper_id: str) -> dict[str, Any]:
+        """Knowledge-point mastery (知识点掌握程度) for one subject paper."""
+        return self._request_json(
+            "POST",
+            "/zxbReport/report/paper/getExamPointsAndScoringAbility",
+            data={"examId": exam_id, "paperId": paper_id, "token": self.get_xtoken()},
+        )
+
+    def get_paper_level_trend(self, exam_id: str, paper_id: str, page_size: int = 10) -> dict[str, Any]:
+        return self._request_json(
+            "POST",
+            "/zxbReport/report/paper/getLevelTrend",
+            data={
+                "examId": exam_id,
+                "paperId": paper_id,
+                "pageIndex": 1,
+                "pageSize": page_size,
+                "token": self.get_xtoken(),
+            },
+        )
+
+    def get_exam_level_trend(self, exam_id: str, page_size: int = 10) -> dict[str, Any]:
+        return self._request_json(
+            "POST",
+            "/zxbReport/report/exam/getLevelTrend",
+            data={"examId": exam_id, "pageIndex": 1, "pageSize": page_size, "token": self.get_xtoken()},
+        )
+
     # ------------------------------------------------------------------ legacy zhixuebao endpoints (fallback)
     def legacy_academic_years(self) -> list[dict[str, Any]]:
         result = self._request_json("GET", "/zhixuebao/base/common/academicYear")
@@ -345,4 +389,27 @@ class ZhixueClient:
             "/zhixuebao/report/paper/getLostTopicAndAnalysis",
             params={"examId": exam_id, "paperId": paper_id},
             timeout=45,
+        )
+
+    def legacy_report_base_info(self) -> dict[str, Any]:
+        """Report list config: whether homework reports are supported + homework subject list."""
+        return self._request_json(
+            "GET",
+            "/zhixuebao/report/exam/reportList/baseInfo",
+            params={"token": self.get_xtoken()},
+        )
+
+    def legacy_homework_page(self, page_index: int = 1, page_size: int = 10, subject_code: str = "") -> dict[str, Any]:
+        """Homework report list used by the H5 report page (works for parent accounts)."""
+        return self._request_json(
+            "GET",
+            "/zhixuebao/report/exam/getUserExamList",
+            params={
+                "reportType": "homework",
+                "pageIndex": page_index,
+                "pageSize": page_size,
+                "subjectCode": subject_code,
+                "searchName": "",
+                "token": self.get_xtoken(),
+            },
         )

@@ -17,6 +17,11 @@ const state = {
   trendMetric: 'rate',
   paperCache: new Map(),
   drawerOwner: null,
+  studyExamId: null,
+  studyReportType: 'exam',
+  studyReport: null,
+  studyCache: new Map(),
+  studyPaperCache: new Map(),
 };
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -182,6 +187,9 @@ async function onLoggedIn(user) {
   state.homeworks = null;
   state.trends = null;
   state.paperCache.clear();
+  state.studyCache.clear();
+  state.studyPaperCache.clear();
+  state.studyReport = null;
   hideLogin();
   renderHeader();
   toast(`登录成功，你好 ${state.user.name || ''}`, 'success');
@@ -196,6 +204,9 @@ async function doLogout() {
   state.homeworks = null;
   state.trends = null;
   state.paperCache.clear();
+  state.studyCache.clear();
+  state.studyPaperCache.clear();
+  state.studyReport = null;
   state.hwError = '';
   renderAll();
   showLogin();
@@ -241,6 +252,7 @@ async function loadData(force = false) {
       await ensureTrends();
       renderTrends();
     }
+    if (state.view === 'study') openStudyView();
     if (force && state.loggedIn) toast('已同步最新数据', 'success');
   } finally {
     state.loading = false;
@@ -277,7 +289,7 @@ function renderHeader() {
   }
 }
 
-const VIEW_TITLES = { overview: '总览', exams: '考试', homeworks: '作业', trends: '成绩趋势' };
+const VIEW_TITLES = { overview: '总览', exams: '考试', homeworks: '作业', study: '学情报告', trends: '成绩趋势' };
 
 function setView(name) {
   if (!VIEW_TITLES[name]) return;
@@ -286,6 +298,7 @@ function setView(name) {
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
   $('#pageTitle').textContent = VIEW_TITLES[name];
   if (name === 'overview') renderOverview();
+  if (name === 'study') openStudyView();
   if (name === 'trends') ensureTrends().then(() => renderTrends());
 }
 
@@ -590,6 +603,7 @@ function openExamDrawer(exam) {
         <button class="btn small" data-paper-index="${i}" ${s.paperId ? '' : 'disabled'}>答题详情</button>
       </div>`).join('');
   }
+  html += '<div class="drawer-actions"><button class="btn primary" data-open-study="1">查看学情报告 →</button></div>';
   state.drawerOwner = exam;
   openDrawer(exam.name, exam.date || '', html);
 }
@@ -620,6 +634,7 @@ function openHomeworkDrawer(hw) {
   } else {
     html += '<div class="info-box">该作业没有更细的科目明细</div>';
   }
+  html += '<div class="drawer-actions"><button class="btn primary" data-open-study="1">查看学情报告 →</button></div>';
   state.drawerOwner = hw;
   openDrawer(hw.name, hw.date || '', html);
 }
@@ -778,6 +793,325 @@ function renderTrends() {
     <div class="stat-card"><div class="stat-label">最近一次</div><div class="stat-value">${fmtV(values[values.length - 1])}</div><div class="stat-foot">${esc(valid[valid.length - 1].name)}</div></div>`;
 }
 
+/* ------------------------------------------------------------------ study report */
+function studyOptions() {
+  const exams = ((state.exams && state.exams.items) || []).map((e) => ({ value: 'exam:' + e.id, label: e.name, kind: 'exam', item: e }));
+  const hws = ((state.homeworks && state.homeworks.items) || []).map((h) => ({ value: 'homework:' + h.id, label: h.name, kind: 'homework', item: h }));
+  return [...exams, ...hws];
+}
+
+function currentStudyValue() {
+  return `${state.studyReportType === 'homework' ? 'homework' : 'exam'}:${state.studyExamId || ''}`;
+}
+
+function openStudyView() {
+  const opts = studyOptions();
+  const sel = $('#studySelect');
+  if (!opts.length) {
+    state.studyReport = null;
+    sel.innerHTML = '<option value="">暂无考试或作业</option>';
+    $('#studyHint').textContent = '';
+    $('#studyContent').innerHTML = `<div class="card"><div class="empty">${state.exams ? '还没有可查看的学情报告' : '正在加载成绩数据…'}</div></div>`;
+    return;
+  }
+  const wanted = currentStudyValue();
+  if (!opts.some((o) => o.value === wanted)) {
+    const first = opts.find((o) => o.kind === 'exam') || opts[0];
+    state.studyExamId = first.item.id;
+    state.studyReportType = first.kind;
+  }
+  sel.innerHTML = opts.map((o) => `<option value="${esc(o.value)}" ${o.value === currentStudyValue() ? 'selected' : ''}>${o.kind === 'homework' ? '【作业】' : '【考试】'}${esc(o.label)}</option>`).join('');
+  ensureStudyReport(false);
+}
+
+async function ensureStudyReport(force) {
+  const examId = state.studyExamId;
+  const reportType = state.studyReportType;
+  if (!examId) return;
+  const key = `${reportType}:${examId}`;
+  const cached = state.studyCache.get(key);
+  if (!force && cached) {
+    state.studyReport = cached;
+    renderStudy();
+    return;
+  }
+  state.studyReport = null;
+  $('#studyHint').textContent = '';
+  $('#studyContent').innerHTML = '<div class="card"><div class="info-box"><div class="spinner"></div>正在生成学情报告…</div></div>';
+  try {
+    const report = await api(`/api/study-report?examId=${encodeURIComponent(examId)}&reportType=${encodeURIComponent(reportType)}${force ? '&force=1' : ''}`);
+    state.studyCache.set(key, report);
+    if (state.studyExamId === examId && state.studyReportType === reportType) {
+      state.studyReport = report;
+      renderStudy();
+    }
+  } catch (e) {
+    if (e.auth) { showLogin('登录状态已失效，请重新登录'); return; }
+    $('#studyContent').innerHTML = `<div class="card"><div class="warn-box">学情报告加载失败：${esc(e.message)}</div></div>`;
+  }
+}
+
+function tagChip(tag) {
+  if (!tag || (!tag.name && !tag.code)) return '';
+  const name = tag.name || tag.code;
+  const cls = /偏科|需|弱/.test(name) ? 'warn' : (/赞|优/.test(name) ? 'good' : '');
+  return `<span class="tag ${cls}">${esc(name)}</span>`;
+}
+
+function renderStudy() {
+  const report = state.studyReport;
+  const box = $('#studyContent');
+  if (!report) return;
+  $('#studyHint').textContent = report.examTypeCode ? `考试类型：${report.examTypeCode}` : '';
+  const total = report.total || {};
+  const subjects = report.subjects || [];
+  const diagnosis = report.diagnosis || { items: [], tips: '', subTips: '' };
+  const trend = report.trend || { groups: [], levels: [] };
+  const hasTrendChart = (trend.groups || []).some((g) => (g.points || []).length);
+  let html = '';
+
+  html += `
+    <div class="study-hero">
+      <div>
+        <div class="study-hero-kicker">${esc(report.title || '学情报告')}</div>
+        <div class="study-hero-title">${esc(report.examName || '')}</div>
+        <div class="study-hero-sub">${report.reportType === 'homework' ? '作业学情报告' : '考试学情报告'}</div>
+      </div>
+      <div class="study-hero-score">
+        <div class="study-total">${fmtNum(total.score)}<small> / ${fmtNum(total.standardScore)}</small></div>
+        <div class="study-rate">得分率 ${fmtRate(total.rate)}</div>
+      </div>
+    </div>`;
+
+  html += `<div class="study-subject-grid">` + subjects.map((sub, i) => `
+    <div class="study-subject-card">
+      <div class="study-subject-top">
+        <span class="study-subject-name">${esc(sub.subject)}</span>
+        ${tagChip(sub.tag)}
+      </div>
+      <div class="study-subject-score">${fmtNum(sub.score)}<small> / ${fmtNum(sub.standardScore)}</small></div>
+      ${rateCell(sub.rate)}
+      <button class="btn small study-subject-btn" data-study-paper="${i}" ${sub.paperId ? '' : 'disabled'}>${sub.paperId ? '学科报告 →' : '暂无单科报告'}</button>
+    </div>`).join('') + `</div>`;
+
+  const diagItems = diagnosis.items || [];
+  html += `<div class="grid-2 study-row">
+    <div class="card">
+      <div class="card-head"><h3>${esc(diagnosis.title || '学科诊断')}</h3><span class="card-note">发挥水平（数值越高越好）</span></div>
+      ${diagItems.length ? '<div class="chart study-diag-chart" id="studyDiagChart"></div>' : '<div class="info-box">该场考试暂未提供学科诊断</div>'}
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>学科诊断点评</h3></div>
+      ${diagnosis.tips ? `<div class="study-tips">${esc(diagnosis.tips)}</div>` : '<div class="info-box">暂无点评</div>'}
+      ${diagnosis.subTips ? `<div class="study-subtips">${esc(diagnosis.subTips)}</div>` : ''}
+      <div class="study-legend"><span class="dot me"></span>我的水平 <span class="dot avg"></span>平均水平（50）</div>
+    </div>
+  </div>`;
+
+  html += `<div class="card">
+    <div class="card-head"><h3>成绩等第趋势</h3><span class="card-note">${esc(trend.chartName || '')}</span></div>
+    ${hasTrendChart ? '<div class="chart study-trend-chart" id="studyTrendChart"></div>' : '<div class="info-box">暂无历史成绩等第趋势</div>'}
+  </div>`;
+
+  html += `<div class="card">
+    <div class="card-head"><h3>各科成绩与等第</h3><span class="card-note">点击「学科报告」查看知识点、逐题答案与答题卡</span></div>
+    <table class="table study-table">
+      <thead><tr><th>科目</th><th class="num">得分</th><th class="num">满分</th><th>得分率</th><th>诊断标签</th><th></th></tr></thead>
+      <tbody>` + subjects.map((sub, i) => `
+        <tr>
+          <td><b>${esc(sub.subject)}</b></td>
+          <td class="num"><span class="score-strong">${fmtNum(sub.score)}</span></td>
+          <td class="num score-muted">${fmtNum(sub.standardScore)}</td>
+          <td>${rateCell(sub.rate)}</td>
+          <td>${tagChip(sub.tag) || '<span class="score-muted">—</span>'}</td>
+          <td><button class="link-btn" data-study-paper="${i}" ${sub.paperId ? '' : 'disabled'}>学科报告 →</button></td>
+        </tr>`).join('') + `</tbody>
+    </table>
+  </div>`;
+
+  box.innerHTML = html;
+  if (diagItems.length) renderChart($('#studyDiagChart'), diagnosisChartOption(diagItems));
+  if (hasTrendChart) renderChart($('#studyTrendChart'), levelTrendChartOption(trend));
+}
+
+function diagnosisChartOption(items) {
+  const names = items.map((it) => it.subject);
+  const mine = items.map((it) => (it.myRank === null || it.myRank === undefined ? null : Math.round((100 - Number(it.myRank)) * 10) / 10));
+  const avg = items.map((it) => (it.avgRank === null || it.avgRank === undefined ? 50 : Math.round((100 - Number(it.avgRank)) * 10) / 10));
+  return {
+    grid: { left: 88, right: 26, top: 10, bottom: 28 },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      formatter: (params) => {
+        const it = items[params[0].dataIndex];
+        if (!it) return '';
+        const lines = [`<b>${esc(it.subject)}</b>`];
+        if (it.myRank !== null && it.myRank !== undefined) lines.push(`我的等级值：${fmtNum(100 - Number(it.myRank))}`);
+        if (it.avgRank !== null && it.avgRank !== undefined) lines.push(`平均水平：${fmtNum(100 - Number(it.avgRank))}`);
+        if (it.tag && it.tag.name) lines.push(`诊断：${esc(it.tag.name)}`);
+        return lines.join('<br>');
+      },
+    },
+    xAxis: { type: 'value', max: 100, splitLine: { lineStyle: { color: '#eef1f7' } }, axisLabel: { color: '#8a94a6', fontSize: 11 } },
+    yAxis: { type: 'category', data: names, axisLine: { lineStyle: { color: '#cfd6e6' } }, axisTick: { show: false }, axisLabel: { color: '#4a5568', fontSize: 12 } },
+    series: [
+      { name: '我的水平', type: 'bar', data: mine, barWidth: 10, itemStyle: { color: '#4f6ef7', borderRadius: [0, 6, 6, 0] }, label: { show: true, position: 'right', color: '#4a5568', fontSize: 10, formatter: (p) => fmtNum(p.value) } },
+      { name: '平均水平', type: 'bar', data: avg, barWidth: 10, itemStyle: { color: '#cbd5f5', borderRadius: [0, 6, 6, 0] } },
+    ],
+  };
+}
+
+function levelIndex(levels, name) {
+  const list = levels || [];
+  const idx = list.findIndex((lv) => lv.name === name);
+  if (idx >= 0) return list.length - idx; // highest level gets the biggest value
+  return null;
+}
+
+function levelTrendChartOption(trend) {
+  const groups = trend.groups || [];
+  const levels = trend.levels || [];
+  const dates = [];
+  groups.forEach((g) => (g.points || []).forEach((pt) => { if (!dates.includes(pt.date)) dates.push(pt.date); }));
+  const colors = ['#4f6ef7', '#22b573', '#f0a020', '#8b5cf6'];
+  return {
+    grid: { left: 52, right: 22, top: 30, bottom: 28 },
+    tooltip: {
+      trigger: 'axis',
+      formatter: (params) => {
+        const out = [];
+        params.forEach((p) => {
+          const g = groups[p.seriesIndex];
+          const pt = g && (g.points || []).find((x) => x.date === p.axisValue);
+          if (pt) out.push(`${esc(g.groupName || '')}：${esc(pt.level || '—')}${pt.trendTag ? '（' + esc(pt.trendTag) + '）' : ''}`);
+        });
+        return `<b>${esc(params[0] ? params[0].axisValue : '')}</b><br>` + out.join('<br>');
+      },
+    },
+    legend: { top: 0, right: 6, itemWidth: 12, itemHeight: 8, textStyle: { fontSize: 11, color: '#4a5568' } },
+    xAxis: { type: 'category', data: dates, axisLine: { lineStyle: { color: '#cfd6e6' } }, axisTick: { show: false }, axisLabel: { color: '#8a94a6', fontSize: 11 } },
+    yAxis: {
+      type: 'value', min: 0, max: levels.length + 1, interval: 1,
+      splitLine: { lineStyle: { color: '#eef1f7' } },
+      axisLabel: {
+        color: '#8a94a6', fontSize: 11,
+        formatter: (v) => { const lv = levels[levels.length - v]; return lv ? lv.name : ''; },
+      },
+    },
+    series: groups.map((g, gi) => ({
+      name: g.groupName || `对标${gi + 1}`,
+      type: 'line',
+      data: dates.map((d) => {
+        const pt = (g.points || []).find((x) => x.date === d);
+        return pt ? levelIndex(levels, pt.level) : null;
+      }),
+      connectNulls: true,
+      symbol: 'circle', symbolSize: 8,
+      lineStyle: { width: 3, color: colors[gi % colors.length] },
+      itemStyle: { color: colors[gi % colors.length], borderColor: '#fff', borderWidth: 2 },
+    })),
+  };
+}
+
+function answerValueHtml(value) {
+  const v = String(value ?? '').trim();
+  if (!v) return '<span class="score-muted">—</span>';
+  if (/^https?:\/\//i.test(v)) return `<img class="ans-img" src="${esc(v)}" loading="lazy" data-zoom="${esc(v)}" alt="答案图片">`;
+  if (v.length > 120) return `<span class="score-muted">（图片答案）</span>`;
+  return `<span class="ans-text">${esc(v)}</span>`;
+}
+
+async function openStudyPaperModal(subject) {
+  const examId = state.studyExamId;
+  if (!examId || !subject.paperId) return;
+  const title = `${subject.subject} · 学科报告`;
+  showLoadingModal(title, '正在加载学科报告…');
+  const key = `${examId}:${subject.paperId}`;
+  try {
+    let detail = state.studyPaperCache.get(key);
+    if (!detail) {
+      detail = await api(`/api/study-paper?examId=${encodeURIComponent(examId)}&paperId=${encodeURIComponent(subject.paperId)}`);
+      state.studyPaperCache.set(key, detail);
+    }
+    $('#modalBody').innerHTML = renderStudyPaperHtml(detail, subject);
+  } catch (e) {
+    if (e.auth) { closeModal(); showLogin('登录状态已失效，请重新登录'); return; }
+    $('#modalBody').innerHTML = `<div class="warn-box">加载失败：${esc(e.message)}</div>`;
+  }
+}
+
+function renderStudyPaperHtml(detail, subject) {
+  const score = detail.score !== null && detail.score !== undefined ? detail.score : subject.score;
+  const full = detail.standardScore !== null && detail.standardScore !== undefined ? detail.standardScore : subject.standardScore;
+  const rate = (score !== null && score !== undefined && full) ? Math.round((score / full) * 1000) / 10 : subject.rate;
+  let html = '';
+  (detail.warnings || []).forEach((w) => { html += `<div class="warn-box">${esc(w)}</div>`; });
+  html += `
+    <div class="detail-hero">
+      <div class="detail-metric"><div class="label">得分</div><div class="value">${fmtNum(score)}<small> / ${fmtNum(full)}</small></div></div>
+      <div class="detail-metric"><div class="label">得分率</div><div class="value">${fmtRate(rate)}</div></div>
+      <div class="detail-metric"><div class="label">诊断标签</div><div class="value">${tagChip(subject.tag) || '—'}</div></div>
+    </div>`;
+
+  const points = detail.points || { items: [] };
+  const pointItems = points.items || [];
+  if (points.tip) html += `<div class="study-tips">${esc(points.tip)}</div>`;
+  if (pointItems.length) {
+    html += `<div class="section-title">${esc(points.title || '知识点诊断')}（${pointItems.length} 个）</div>`;
+    html += `<table class="table study-table"><thead><tr><th>${esc((points.columns && points.columns.name) || '知识点')}</th><th class="num">${esc((points.columns && points.columns.weight) || '知识点权重')}</th><th>${esc((points.columns && points.columns.mastery) || '我的掌握程度')}</th></tr></thead><tbody>` +
+      pointItems.map((it) => `
+        <tr>
+          <td>${esc(it.name)}</td>
+          <td class="num">${it.weight === null || it.weight === undefined ? '—' : (Math.round(Number(it.weight) * 1000) / 10) + '%'}</td>
+          <td>${rateCell(it.mastery)}</td>
+        </tr>`).join('') + `</tbody></table>`;
+  }
+
+  const trend = detail.trend || { groups: [], levels: [] };
+  if ((trend.groups || []).some((g) => (g.points || []).length)) {
+    html += '<div class="section-title">本科成绩等第趋势</div><div class="chart study-paper-trend" id="studyPaperTrendChart"></div>';
+  }
+
+  const topics = detail.topics || [];
+  if (topics.length) {
+    html += `<div class="section-title">逐题得分与答案（${topics.length} 题）</div>`;
+    html += `<table class="table study-table topic-study-table"><thead><tr><th>题号</th><th>我的答案</th><th>正确答案</th><th class="num">得分</th><th>结果</th><th>知识点</th></tr></thead><tbody>`;
+    topics.forEach((t) => {
+      const ok = t.isCorrect === true;
+      const bad = t.isCorrect === false;
+      const lost = t.score !== null && t.standardScore !== null && t.score < t.standardScore;
+      const resultChip = ok ? '<span class="tag good">正确</span>' : (bad ? '<span class="tag warn">错误</span>' : (lost ? '<span class="tag warn">扣分</span>' : '<span class="tag">—</span>'));
+      const analysis = (t.analysisHtml || '').trim();
+      const showAnalysis = analysis && !/没有制作解析/.test(analysis);
+      html += `
+        <tr class="topic-study-row">
+          <td><b>${esc(t.title || '—')}</b>${t.group ? `<div class="cell-sub">${esc(t.group)}</div>` : ''}</td>
+          <td>${answerValueHtml(t.userAnswer)}</td>
+          <td>${answerValueHtml(t.standardAnswer)}</td>
+          <td class="num ${lost ? 'lost' : 'ok-score'}">${fmtNum(t.score)}<span class="score-muted"> / ${fmtNum(t.standardScore)}</span></td>
+          <td>${resultChip}</td>
+          <td>${(t.knowledge || []).map((k) => `<span class="tag gray">${esc(k)}</span>`).join(' ') || '<span class="score-muted">—</span>'}</td>
+        </tr>`;
+      if (showAnalysis) {
+        html += `<tr class="topic-analysis-row"><td colspan="6"><div class="rich">${sanitizeRich(analysis)}</div></td></tr>`;
+      }
+    });
+    html += `</tbody></table>`;
+  }
+
+  const images = detail.sheetImages || [];
+  if (images.length) html += renderGallery(images);
+  if (!pointItems.length && !topics.length && !images.length) {
+    html += '<div class="info-box">该科目暂未公开知识点、逐题得分或答题卡</div>';
+  }
+  setTimeout(() => {
+    const el = $('#studyPaperTrendChart');
+    if (el) renderChart(el, levelTrendChartOption(trend));
+  }, 0);
+  return html;
+}
+
 /* ------------------------------------------------------------------ export */
 async function doExport(kind, format) {
   try {
@@ -862,6 +1196,16 @@ function bindEvents() {
   $('#drawerClose').addEventListener('click', closeDrawer);
   $('#drawerMask').addEventListener('click', closeDrawer);
   $('#drawerBody').addEventListener('click', (ev) => {
+    const studyBtn = ev.target.closest('[data-open-study]');
+    if (studyBtn) {
+      const owner = state.drawerOwner;
+      if (!owner) return;
+      state.studyExamId = owner.id;
+      state.studyReportType = owner.kind === 'homework' ? 'homework' : 'exam';
+      closeDrawer();
+      setView('study');
+      return;
+    }
     const btn = ev.target.closest('[data-paper-index]');
     if (!btn) return;
     const idx = Number(btn.dataset.paperIndex);
@@ -869,6 +1213,26 @@ function bindEvents() {
     if (!owner) return;
     const subject = (owner.subjects || [])[idx];
     if (subject && subject.paperId) openPaperModal(owner, subject);
+  });
+
+  // study report
+  $('#studySelect').addEventListener('change', (e) => {
+    const val = e.target.value || '';
+    const sep = val.indexOf(':');
+    if (sep < 0) return;
+    state.studyReportType = val.slice(0, sep) === 'homework' ? 'homework' : 'exam';
+    state.studyExamId = val.slice(sep + 1);
+    state.studyReport = null;
+    ensureStudyReport(false);
+  });
+  $('#studyRefreshBtn').addEventListener('click', () => ensureStudyReport(true));
+  $('#studyContent').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-study-paper]');
+    if (!btn || btn.disabled) return;
+    const report = state.studyReport;
+    if (!report) return;
+    const subject = (report.subjects || [])[Number(btn.dataset.studyPaper)];
+    if (subject) openStudyPaperModal(subject);
   });
 
   // modal

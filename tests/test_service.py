@@ -67,6 +67,78 @@ class FakeClient:
     def snapshot_cookies(self):
         return {"loginUserName": "tester"}
 
+    # -- study report endpoints (学情报告) --
+    def get_subject_diagnosis(self, exam_id):
+        return {
+            "chartName": "发挥水平学科诊断",
+            "tips": "数学发挥不错",
+            "subTips": "继续保持",
+            "list": [
+                {"subjectCode": "01", "subjectName": "语文", "myRank": 50, "avgRank": 50, "rationalRank": 50},
+                {"subjectCode": "02", "subjectName": "数学", "myRank": 16.7, "avgRank": 50, "rationalRank": 16.7,
+                 "tag": {"code": "3", "name": "很赞"}},
+            ],
+        }
+
+    def get_exam_level_trend(self, exam_id, page_size=10):
+        return {
+            "chartName": "近五次成绩变化",
+            "levelList": [{"name": "A等", "lowBound": 85, "upperBound": 100}, {"name": "B等", "lowBound": 70, "upperBound": 85}],
+            "list": [
+                {
+                    "title": "本次整体学情等级为B等",
+                    "tag": {"code": "clazz", "name": "班级"},
+                    "totalNum": 42,
+                    "statTotalNum": 42,
+                    "dataList": [
+                        {"id": "e2", "name": "期中考试", "dateDisp": "10.18", "dateTime": 1790000000000,
+                         "level": "B等", "improveBar": {"levelScale": "B等", "offset": 12, "tag": {"code": "steady"}}}
+                    ],
+                }
+            ],
+        }
+
+    def get_paper_analysis(self, exam_id, paper_id):
+        return {
+            "typeTopicAnalysis": [
+                {
+                    "topicType": "单选题",
+                    "topicAnalysisDTOs": [
+                        {
+                            "dispTitle": "1", "topicNumber": 1, "score": 3.0, "standardScore": 3.0,
+                            "isCorrect": True, "userAnswer": "C", "standardAnswer": "C", "answerType": "s01Text",
+                            "analysisHtml": "<p>解析1</p>", "answerHtml": "<p>答案1</p>",
+                            "relatedKnowledgeGroups": [{"relatedKnowledges": [{"name": "勾股数"}, {"name": "其他"}]}],
+                        },
+                        {
+                            "dispTitle": "2", "topicNumber": 2, "score": 0.0, "standardScore": 3.0,
+                            "isCorrect": False, "userAnswer": "A", "standardAnswer": "B", "answerType": "s01Text",
+                            "analysisHtml": "学校没有制作解析，无法查看", "answerHtml": "",
+                            "relatedKnowledgeGroups": [{"relatedKnowledges": [{"name": "平方根"}]}],
+                        },
+                    ],
+                }
+            ]
+        }
+
+    def get_exam_points(self, exam_id, paper_id):
+        return {
+            "title": "本次学情诊断",
+            "tip": "掌握情况较好",
+            "subtitle": "请针对性巩固练习",
+            "columnNames": {"firstColumnName": "知识点", "secondColumnName": "知识点权重", "thirdColumnName": "我的掌握程度"},
+            "dataList": [{"id": "k1", "name": "勾股数", "score": "0.13", "myScoreAbility": 100.0, "color": {"name": "blue"}}],
+        }
+
+    def get_paper_level_trend(self, exam_id, paper_id, page_size=10):
+        return {"chartName": "近五次成绩变化", "levelList": [], "list": []}
+
+    def legacy_report_base_info(self):
+        return {"isSupportHomework": True, "hwReportBaseInfo": {"subjectList": [{"code": "", "name": "全科"}]}}
+
+    def legacy_homework_page(self, page_index=1, page_size=10, subject_code=""):
+        return {"examList": [], "hasNextPage": False}
+
 
 def make_service(tmp_path):
     service = ZhixueService(tmp_path / "data")

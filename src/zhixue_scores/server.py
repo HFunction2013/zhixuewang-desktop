@@ -119,6 +119,20 @@ class Handler(BaseHTTPRequestHandler):
                     self._fail("缺少参数 examId / paperId")
                     return
                 self._ok(service.get_paper_detail(exam_id, paper_id, force=query.get("force") == "1"))
+            elif path == "/api/study-report":
+                exam_id = query.get("examId") or ""
+                if not exam_id:
+                    self._fail("缺少参数 examId")
+                    return
+                report_type = query.get("reportType") or "exam"
+                self._ok(service.get_study_report(exam_id, report_type, force=query.get("force") == "1"))
+            elif path == "/api/study-paper":
+                exam_id = query.get("examId") or ""
+                paper_id = query.get("paperId") or ""
+                if not exam_id or not paper_id:
+                    self._fail("缺少参数 examId / paperId")
+                    return
+                self._ok(service.get_study_paper(exam_id, paper_id, force=query.get("force") == "1"))
             else:
                 self._fail("接口不存在", 404)
         except AuthError as exc:
