@@ -22,6 +22,7 @@ const state = {
   studyReport: null,
   studyCache: new Map(),
   studyPaperCache: new Map(),
+  hwDetailCache: new Map(),
 };
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -189,6 +190,7 @@ async function onLoggedIn(user) {
   state.paperCache.clear();
   state.studyCache.clear();
   state.studyPaperCache.clear();
+  state.hwDetailCache.clear();
   state.studyReport = null;
   hideLogin();
   renderHeader();
@@ -206,6 +208,7 @@ async function doLogout() {
   state.paperCache.clear();
   state.studyCache.clear();
   state.studyPaperCache.clear();
+  state.hwDetailCache.clear();
   state.studyReport = null;
   state.hwError = '';
   renderAll();
@@ -862,6 +865,10 @@ function renderStudy() {
   const report = state.studyReport;
   const box = $('#studyContent');
   if (!report) return;
+  if (report.reportType === 'homework' && Array.isArray(report.groups)) {
+    renderHomeworkStudy(report);
+    return;
+  }
   $('#studyHint').textContent = report.examTypeCode ? `考试类型：${report.examTypeCode}` : '';
   const total = report.total || {};
   const subjects = report.subjects || [];
@@ -932,6 +939,138 @@ function renderStudy() {
   box.innerHTML = html;
   if (diagItems.length) renderChart($('#studyDiagChart'), diagnosisChartOption(diagItems));
   if (hasTrendChart) renderChart($('#studyTrendChart'), levelTrendChartOption(trend));
+}
+
+function fmtDuration(sec) {
+  if (sec === null || sec === undefined || Number.isNaN(Number(sec))) return '—';
+  const total = Math.max(0, Math.round(Number(sec)));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return m > 0 ? `${m}′${String(s).padStart(2, '0')}″` : `${s}″`;
+}
+
+/* 作业学情报告：数据来自手机端 hwreport/student/studentReport */
+function renderHomeworkStudy(report) {
+  const box = $('#studyContent');
+  const total = report.total || {};
+  const stats = report.stats || {};
+  const groups = report.groups || [];
+  $('#studyHint').textContent = [report.subject, report.typeName].filter(Boolean).join(' · ');
+
+  let html = `
+    <div class="study-hero">
+      <div>
+        <div class="study-hero-kicker">${esc(report.title || '作业学情报告')}</div>
+        <div class="study-hero-title">${esc(report.hwTitle || report.examName || '')}</div>
+        <div class="study-hero-sub">作业学情报告${report.studentName ? ' · ' + esc(report.studentName) : ''}${report.date ? ' · ' + esc(report.date) : ''}</div>
+      </div>
+      <div class="study-hero-score">
+        <div class="study-total">${fmtNum(total.score)}<small> / ${fmtNum(total.standardScore)}</small></div>
+        <div class="study-rate">得分率 ${fmtRate(total.rate)}</div>
+      </div>
+    </div>`;
+
+  const cards = [];
+  if (stats.avgScore !== null && stats.avgScore !== undefined) cards.push(['班级平均分', fmtNum(stats.avgScore)]);
+  if (stats.maxScore !== null && stats.maxScore !== undefined) cards.push(['班级最高分', fmtNum(stats.maxScore)]);
+  if (stats.submittedTime) cards.push(['提交时间', stats.submittedTime]);
+  if (stats.costTime !== null && stats.costTime !== undefined) cards.push(['我的用时', fmtDuration(stats.costTime)]);
+  if (stats.avgTime !== null && stats.avgTime !== undefined) cards.push(['班级平均用时', fmtDuration(stats.avgTime)]);
+  if (stats.timeLimitMinutes) cards.push(['限时', stats.timeLimitMinutes + ' 分钟']);
+  if (stats.correctUserName && stats.correctUserName !== '--') cards.push(['批改人', stats.correctUserName]);
+  if (cards.length) {
+    html += '<div class="stat-grid hw-stat-grid">' + cards.map(([k, v]) => `
+      <div class="stat-card"><div class="stat-label">${esc(k)}</div><div class="stat-value hw-stat-value">${esc(v)}</div></div>`).join('') + '</div>';
+  }
+
+  const counts = report.questionCount
+    ? `共 ${report.questionCount} 题：正确 ${report.correctCount} · 半对 ${report.halfCount} · 错误 ${report.wrongCount} · 未批 ${report.ungradedCount}`
+    : '';
+  html += `
+    <div class="card">
+      <div class="card-head"><h3>答题情况</h3><span class="card-note">${esc(counts)}</span></div>
+      <div class="study-legend hw-legend">
+        <span class="dot right"></span>正确
+        <span class="dot half-right"></span>半对
+        <span class="dot wrong"></span>错误
+        <span class="dot not-view"></span>未批
+      </div>`;
+  if (!report.isPubAnswerResult) html += '<div class="info-box">老师尚未发布该作业的答案与逐题批改结果</div>';
+  if (report.correctVideoTitles && report.correctVideoTitles.length) {
+    html += `<div class="study-tips">第 ${esc(report.correctVideoTitles.join('、'))} 题老师给你发送了微课视频，可以认真看看哦～</div>`;
+  }
+  if (groups.length) {
+    html += groups.map((g) => `
+      <div class="hw-group">
+        <div class="hw-group-title">${esc(g.categoryName || '题目')}</div>
+        <div class="hw-q-grid">
+          ${(g.questions || []).map((q) => `
+            <div class="hw-q-chip r-${Number(q.resultType) || 0}" title="第${esc(q.title)}题 · ${esc(q.resultName || '')}">
+              <span class="hw-q-no">${esc(q.title)}</span>
+              ${q.good ? '<span class="hw-q-badge">优</span>' : ''}
+              ${q.hasComment ? '<span class="hw-q-badge cmt">评</span>' : ''}
+            </div>`).join('')}
+        </div>
+      </div>`).join('');
+  } else {
+    html += '<div class="info-box">该作业暂无逐题答题情况</div>';
+  }
+  html += `
+      <div class="drawer-actions"><button class="btn primary" data-hw-detail="1">查看逐题详情 →</button></div>
+    </div>`;
+  box.innerHTML = html;
+}
+
+function hwResultClass(resultType) {
+  return ({ 1: 'warn', 2: 'good', 3: 'half', 4: 'gray', 5: 'gray' })[Number(resultType)] || 'gray';
+}
+
+function renderHomeworkDetailHtml(detail) {
+  const topics = detail.topics || [];
+  let html = '';
+  (detail.warnings || []).forEach((w) => { html += `<div class="warn-box">${esc(w)}</div>`; });
+  if (detail.description) html += `<div class="study-tips">${esc(detail.description)}</div>`;
+  if (!topics.length) return html + '<div class="info-box">该作业暂未提供逐题详情</div>';
+  html += `<div class="section-title">逐题详情（${topics.length} 题）</div>`;
+  html += `<table class="table study-table topic-study-table"><thead><tr><th>题号</th><th>我的答案</th><th>批改结果</th><th class="num">得分</th><th>评语</th></tr></thead><tbody>`;
+  topics.forEach((t) => {
+    const imgs = (t.answerImages || []).map((u) => `<img class="ans-img" src="${esc(u)}" loading="lazy" data-zoom="${esc(u)}" alt="作答图片">`).join('');
+    const text = t.studentAnswer ? `<span class="ans-text">${esc(t.studentAnswer)}</span>` : '';
+    const answer = (text || imgs) ? `${text}${imgs}` : '<span class="score-muted">未作答</span>';
+    const comments = (t.comments || []).map((c) => (c.type === 'text'
+      ? `<div class="rich">${esc(c.text)}</div>`
+      : `<a class="link-btn" href="${esc(c.text)}" target="_blank" rel="noopener">语音评语</a>`)).join('');
+    html += `
+      <tr class="topic-study-row">
+        <td><b>${esc(t.title || '—')}</b>${t.group ? `<div class="cell-sub">${esc(t.group)}</div>` : ''}</td>
+        <td>${answer}</td>
+        <td><span class="tag ${hwResultClass(t.resultType)}">${esc(t.resultName || '—')}</span></td>
+        <td class="num">${fmtNum(t.score)}</td>
+        <td>${comments || '<span class="score-muted">—</span>'}</td>
+      </tr>`;
+    const extra = [t.answerHtml, t.analysisHtml].map((x) => (x || '').trim()).filter(Boolean).join('');
+    if (extra) html += `<tr class="topic-analysis-row"><td colspan="5"><div class="rich">${sanitizeRich(extra)}</div></td></tr>`;
+  });
+  html += `</tbody></table>`;
+  return html;
+}
+
+async function openHomeworkDetailModal() {
+  const report = state.studyReport;
+  if (!report || !report.examId) return;
+  const title = `${report.hwTitle || report.title || '作业'} · 逐题详情`;
+  showLoadingModal(title, '正在加载逐题详情…');
+  try {
+    let detail = state.hwDetailCache.get(report.examId);
+    if (!detail) {
+      detail = await api(`/api/homework-detail?examId=${encodeURIComponent(report.examId)}`);
+      state.hwDetailCache.set(report.examId, detail);
+    }
+    $('#modalBody').innerHTML = renderHomeworkDetailHtml(detail);
+  } catch (e) {
+    if (e.auth) { closeModal(); showLogin('登录状态已失效，请重新登录'); return; }
+    $('#modalBody').innerHTML = `<div class="warn-box">加载失败：${esc(e.message)}</div>`;
+  }
 }
 
 function diagnosisChartOption(items) {
@@ -1227,6 +1366,8 @@ function bindEvents() {
   });
   $('#studyRefreshBtn').addEventListener('click', () => ensureStudyReport(true));
   $('#studyContent').addEventListener('click', (ev) => {
+    const hwDetailBtn = ev.target.closest('[data-hw-detail]');
+    if (hwDetailBtn) { openHomeworkDetailModal(); return; }
     const btn = ev.target.closest('[data-study-paper]');
     if (!btn || btn.disabled) return;
     const report = state.studyReport;

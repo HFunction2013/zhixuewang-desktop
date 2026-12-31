@@ -50,6 +50,7 @@ def main() -> int:
     group.add_argument("--cookie-file", help="file containing the cookie string")
     parser.add_argument("--out", default="probe_out")
     parser.add_argument("--with-legacy", action="store_true", help="also probe legacy zhixuebao endpoints")
+    parser.add_argument("--with-mobile", action="store_true", help="also probe the mobile app homework endpoints (mhw.zhixue.com)")
     args = parser.parse_args()
 
     cookie_text = args.cookie if args.cookie else Path(args.cookie_file).read_text(encoding="utf-8")
@@ -132,6 +133,45 @@ def main() -> int:
             dump(out_dir, "14_legacy_check_sheet", data, err)
             data, err = safe(client.legacy_error_book, rid, pid)
             dump(out_dir, "15_legacy_error_book", data, err)
+
+    if args.with_mobile:
+        data, err = safe(client.get_mobile_token, True)
+        if data:
+            dump(out_dir, "20_mobile_token", {"token_length": len(data), "prefix": data[:12] + "..."}, None)
+        else:
+            dump(out_dir, "20_mobile_token", None, err)
+        data, err = safe(client.get_app_user_info)
+        dump(out_dir, "21_app_user_info", data, err)
+        child_id = ""
+        if isinstance(data, dict):
+            child_id = str(data.get("curChildId") or "")
+        student = (client.get_student_account() if hasattr(client, "get_student_account") else {}) or {}
+        if not child_id and isinstance(student, dict):
+            child_id = str(student.get("id") or "")
+        print("curChildId:", child_id)
+        data, err = safe(client.mobile_homework_subjects)
+        dump(out_dir, "22_mobile_homework_subjects", data, err)
+        mobile_rows: list[dict] = []
+        for status in (0, 1):
+            data, err = safe(client.mobile_homework_page, status, "-1", 1, 20, None)
+            dump(out_dir, f"23_mobile_homework_list_status{status}", data, err)
+            if isinstance(data, dict) and isinstance(data.get("list"), list):
+                mobile_rows.extend([r for r in data["list"] if isinstance(r, dict)])
+        if mobile_rows:
+            row = mobile_rows[0]
+            type_dto = row.get("homeWorkTypeDTO") if isinstance(row.get("homeWorkTypeDTO"), dict) else {}
+            params = {
+                "classId": str(row.get("classId") or ""),
+                "hwId": str(row.get("hwId") or ""),
+                "hwType": str(row.get("hwType") if row.get("hwType") is not None else (type_dto.get("typeCode") or "")),
+                "stuHwId": str(row.get("stuHwId") or ""),
+                "studentId": child_id,
+            }
+            print("first mobile homework params:", params)
+            data, err = safe(client.mobile_homework_report_summary, params)
+            dump(out_dir, "24_mobile_homework_report_summary", data, err)
+            data, err = safe(client.mobile_homework_report_detail, params)
+            dump(out_dir, "25_mobile_homework_report_detail", data, err)
 
     print(f"done -> {out_dir.resolve()}")
     return 0

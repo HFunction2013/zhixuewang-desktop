@@ -133,6 +133,12 @@ class Handler(BaseHTTPRequestHandler):
                     self._fail("缺少参数 examId / paperId")
                     return
                 self._ok(service.get_study_paper(exam_id, paper_id, force=query.get("force") == "1"))
+            elif path == "/api/homework-detail":
+                exam_id = query.get("examId") or ""
+                if not exam_id:
+                    self._fail("缺少参数 examId")
+                    return
+                self._ok(service.get_homework_detail(exam_id, force=query.get("force") == "1"))
             else:
                 self._fail("接口不存在", 404)
         except AuthError as exc:

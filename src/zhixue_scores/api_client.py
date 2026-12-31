@@ -18,6 +18,14 @@ from typing import Any, Optional
 import requests
 
 BASE_URL = "https://www.zhixue.com"
+# Mobile app (智学网学生端 / 家长端) homework services live on this host.  The token they
+# accept is issued by ``GET /middleweb/newToken`` on the web host for the same cookie session.
+MOBILE_BASE_URL = "https://mhw.zhixue.com"
+MOBILE_TOKEN_TTL = 480  # seconds; the mobile token is short-lived
+MOBILE_APP_HEADERS = {
+    "appName": "com.zhixue.student",
+    "sucOriginAppKey": "zhixue_student",
+}
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
@@ -91,6 +99,8 @@ class ZhixueClient:
         self._lock = threading.RLock()
         self._xtoken: Optional[str] = None
         self._xtoken_at = 0.0
+        self._mobile_token: Optional[str] = None
+        self._mobile_token_at = 0.0
         if cookies:
             self.set_cookies(cookies)
 
@@ -107,6 +117,7 @@ class ZhixueClient:
             # The web client sends this derived cookie; some endpoints expect it.
             self.session.cookies.set("uname", base64.b64encode(login_name.encode("utf-8")).decode())
         self._xtoken = None
+        self._mobile_token = None
         return parsed
 
     def cookie_string(self) -> str:
@@ -232,6 +243,118 @@ class ZhixueClient:
             )
         except ZhixueError:
             return {}
+
+    # ------------------------------------------------------------------ mobile app endpoints (mhw.zhixue.com)
+    # The official app shows homework reports as an H5 page whose data comes from
+    # ``mhw.zhixue.com``.  Those endpoints accept the web cookie session after
+    # exchanging it for a mobile token via ``/middleweb/newToken``.
+    def get_mobile_token(self, force: bool = False) -> str:
+        with self._lock:
+            if not force and self._mobile_token and time.time() - self._mobile_token_at < MOBILE_TOKEN_TTL:
+                return self._mobile_token
+            r = self.session.get(
+                BASE_URL + "/middleweb/newToken",
+                headers={"Accept": "application/json"},
+                timeout=20,
+            )
+            if r.status_code in (301, 302, 401, 403):
+                raise AuthError("登录状态已失效，请重新登录")
+            try:
+                data = r.json()
+            except ValueError:
+                raise AuthError("登录状态已失效，请重新登录")
+            result = data.get("result") if isinstance(data, dict) else None
+            token = result if isinstance(result, str) else (result.get("token") if isinstance(result, dict) else None)
+            if not token:
+                raise AuthError("登录状态已失效，请重新登录")
+            self._mobile_token = str(token)
+            self._mobile_token_at = time.time()
+            return self._mobile_token
+
+    @staticmethod
+    def _mobile_unwrap(r: requests.Response, path: str) -> dict[str, Any]:
+        if r.status_code in (401, 403):
+            raise AuthError("登录状态已失效，请重新登录")
+        if not r.ok:
+            raise ZhixueError(f"手机端接口请求失败（HTTP {r.status_code}）：{path}")
+        body = r.text.strip()
+        if not body:
+            raise ZhixueError(f"手机端接口返回空响应：{path}")
+        try:
+            payload = r.json()
+        except ValueError:
+            raise ZhixueError(f"手机端接口返回了无法解析的内容：{body[:200]}")
+        if not isinstance(payload, dict):
+            raise ZhixueError(f"手机端接口返回格式异常：{str(payload)[:200]}")
+        code = payload.get("code", payload.get("errorCode"))
+        if code is not None and str(code).lower() not in ("200", "0", "000000", "0000", "none", ""):
+            msg = payload.get("info") or payload.get("message") or payload.get("errorInfo") or str(code)
+            raise ZhixueError(f"手机端接口返回错误：{msg}（code={code}）", code=code, payload=payload)
+        result = payload.get("result")
+        if isinstance(result, dict):
+            return result
+        if result is None:
+            return payload
+        return {"_value": result, "_payload": payload}
+
+    def _mobile_get(self, path: str, params: Optional[dict[str, Any]] = None, timeout: int = 30) -> dict[str, Any]:
+        token = self.get_mobile_token()
+        headers = dict(MOBILE_APP_HEADERS)
+        headers["sucUserToken"] = token
+        query = {k: v for k, v in (params or {}).items() if v is not None}
+        query["token"] = token
+        r = self.session.get(MOBILE_BASE_URL + path, params=query, headers=headers, timeout=timeout)
+        return self._mobile_unwrap(r, path)
+
+    def _mobile_post(self, path: str, params: dict[str, Any], timeout: int = 30) -> dict[str, Any]:
+        token = self.get_mobile_token()
+        headers = dict(MOBILE_APP_HEADERS)
+        headers.update(
+            {
+                "Authorization": token,
+                "sucUserToken": token,
+                "Content-Type": "application/json",
+            }
+        )
+        body = {
+            "base": {"appId": "APP", "extend": {}, "packageName": "", "sysType": "", "sysVersion": "", "udid": ""},
+            "params": params,
+        }
+        r = self.session.post(MOBILE_BASE_URL + path, data=json.dumps(body, ensure_ascii=False).encode("utf-8"), headers=headers, timeout=timeout)
+        return self._mobile_unwrap(r, path)
+
+    def mobile_homework_subjects(self) -> list[dict[str, Any]]:
+        result = self._mobile_post("/hw/answer/homework/subjects", {})
+        rows = result.get("_value") if "_value" in result else result.get("result")
+        return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+    def mobile_homework_page(
+        self,
+        complete_status: int = 0,
+        subject_code: str = "-1",
+        page_index: int = 1,
+        page_size: int = 20,
+        create_time: Optional[int] = None,
+    ) -> dict[str, Any]:
+        """Homework list page (``getStudentHomeWorkList``) from the app."""
+        return self._mobile_get(
+            "/homework_middle_service/stuapp/getStudentHomeWorkList",
+            {
+                "completeStatus": complete_status,
+                "createTime": int(create_time if create_time is not None else time.time() * 1000),
+                "pageIndex": page_index,
+                "pageSize": page_size,
+                "subjectCode": subject_code,
+            },
+        )
+
+    def mobile_homework_report_summary(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Homework 学情报告总览: score, class averages, per-question result grid."""
+        return self._mobile_post("/hwreport/student/studentReport", params, timeout=45)
+
+    def mobile_homework_report_detail(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Homework 学情报告明细: per-question answers, scores and corrections."""
+        return self._mobile_post("/hwreport/question/getStuReportDetail", params, timeout=45)
 
     # ------------------------------------------------------------------ zxbReport (exam + homework)
     def get_page_reports(self, report_type: str, page_index: int = 1, page_size: int = 20) -> dict[str, Any]:

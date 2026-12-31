@@ -89,8 +89,8 @@ def _tag_of(value: Any) -> Optional[dict[str, str]]:
 # --------------------------------------------------------------------------- normalizers
 def normalize_report_item(item: dict[str, Any], kind: str) -> dict[str, Any]:
     """Normalize one row of ``getPageAllExamList`` (or a legacy exam row)."""
-    exam_id = str(_first(item, "examId", "reportId", "id", "paperId", default="") or "")
-    name = str(_first(item, "examName", "reportName", "name", "title", default="") or "未命名")
+    exam_id = str(_first(item, "examId", "reportId", "hwId", "id", "paperId", default="") or "")
+    name = str(_first(item, "examName", "reportName", "hwTitle", "name", "title", default="") or "未命名")
     ts_raw = _first(
         item,
         "examCreateDateTime",
@@ -582,6 +582,195 @@ def normalize_study_topics(sheet: Any, analysis: Any) -> list[dict[str, Any]]:
     return topics
 
 
+# --------------------------------------------------------------------------- mobile homework normalizers
+# ``resultType`` of one question in the app's homework report:
+# 1 = wrong, 2 = right, 3 = partly right, 4 = not graded yet, 5 = acknowledged.
+HOMEWORK_RESULT_NAMES = {1: "错误", 2: "正确", 3: "半对", 4: "未批", 5: "已阅"}
+_HOMEWORK_REVISE_RESULT_NAMES = {1: "0分", 2: "正确", 3: "部分得分", 4: "未批改", 5: "已阅"}
+
+
+def _non_negative(value: Any) -> Optional[float]:
+    number = _to_number(value)
+    if number is None or number < 0:
+        return None
+    return number
+
+
+def normalize_homework_report(summary: dict[str, Any], item: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Normalize the mobile ``hwreport/student/studentReport`` payload (作业学情报告总览)."""
+    summary = summary if isinstance(summary, dict) else {}
+    item = item if isinstance(item, dict) else {}
+    score = _non_negative(summary.get("studentScore"))
+    rate = _non_negative(summary.get("scoreRate"))
+    full = _non_negative(_first(summary, "standardScore", "fullScore", "hwFullScore", "totalScore"))
+    if full is not None and full <= 0:
+        full = None
+    if rate is None and score is not None and full:
+        rate = _rate(score, full)
+    avg_score = _non_negative(summary.get("avgScore"))
+    top_score = _non_negative(summary.get("maxScore"))
+    if summary.get("displayHighestAverageScores") is False:
+        avg_score = None
+        top_score = None
+    cost_time = _non_negative(summary.get("costTime"))
+    avg_time = _non_negative(summary.get("avgTime"))
+    submitted_text, submitted_ms = _format_ts(summary.get("submittedTime"))
+    time_limit = _non_negative(summary.get("timeLimit"))
+    time_limit_min: Optional[float] = None
+    if time_limit is not None and time_limit > 0:
+        time_limit_min = round(time_limit / 1000 / 60, 1)
+        if time_limit_min == int(time_limit_min):
+            time_limit_min = int(time_limit_min)
+
+    groups: list[dict[str, Any]] = []
+    group_index: dict[str, dict[str, Any]] = {}
+    flat: list[dict[str, Any]] = []
+    for raw_question in summary.get("answerTopicList") or []:
+        if not isinstance(raw_question, dict):
+            continue
+        result_type = _as_int(raw_question.get("resultType")) or 0
+        question = {
+            "groupSort": raw_question.get("groupSort"),
+            "categoryName": str(raw_question.get("categoryName") or ""),
+            "title": str(raw_question.get("title") or ""),
+            "resultType": result_type,
+            "resultName": HOMEWORK_RESULT_NAMES.get(result_type, "未批"),
+            "answerFlag": _as_int(raw_question.get("answerFlag")) or 0,
+            "good": _as_int(raw_question.get("answerFlag")) == 2,
+            "hasComment": bool(raw_question.get("comment") or raw_question.get("commentAudio")),
+            "hasCorrectVideo": bool(raw_question.get("hasCorrectVideo")),
+            "index": len(flat),
+        }
+        flat.append(question)
+        key = str(question["groupSort"]) if question["groupSort"] is not None else question["categoryName"]
+        group = group_index.get(key)
+        if group is None:
+            group = {"groupSort": question["groupSort"], "categoryName": question["categoryName"], "questions": []}
+            group_index[key] = group
+            groups.append(group)
+        group["questions"].append({"index": question["index"], "title": question["title"], "resultType": result_type,
+                                   "resultName": question["resultName"], "good": question["good"],
+                                   "hasComment": question["hasComment"]})
+
+    counts = {1: 0, 2: 0, 3: 0, 4: 0}
+    for question in flat:
+        if question["resultType"] in counts:
+            counts[question["resultType"]] += 1
+    correct_video_titles = [q["title"] for q in flat if q["hasCorrectVideo"] and q["title"]]
+    video_courses = [
+        {
+            "name": str(v.get("name") or ""),
+            "cover": str(v.get("videoCoverUrl") or ""),
+            "watched": bool(v.get("isWatch")),
+            "attachmentId": str(v.get("attachmentId") or ""),
+            "sourceType": v.get("sourceType"),
+        }
+        for v in (summary.get("videoCourseList") or [])
+        if isinstance(v, dict) and v.get("sourceType") == 1
+    ]
+    return {
+        "title": str(summary.get("hwTitle") or item.get("name") or "作业学情报告"),
+        "hwTitle": str(summary.get("hwTitle") or item.get("name") or ""),
+        "studentName": str(summary.get("studentName") or ""),
+        "subjectCode": str(summary.get("subjectCode") or ""),
+        "subject": str(item.get("subject") or ""),
+        "typeName": str(item.get("typeName") or ""),
+        "isPubAnswerResult": bool(summary.get("isPubAnswerResult")),
+        "reviseStatus": _as_int(summary.get("reviseStatus")),
+        "total": {"title": "得分", "score": score, "standardScore": full, "rate": rate},
+        "stats": {
+            "avgScore": avg_score,
+            "maxScore": top_score,
+            "costTime": int(cost_time) if cost_time is not None else None,
+            "avgTime": int(avg_time) if avg_time is not None else None,
+            "submittedTime": submitted_text,
+            "submittedAt": submitted_ms,
+            "correctUserName": str(summary.get("correctUserName") or ""),
+            "timeLimitMinutes": time_limit_min,
+        },
+        "groups": groups,
+        "questions": flat,
+        "questionCount": len(flat),
+        "correctCount": counts[2],
+        "wrongCount": counts[1],
+        "halfCount": counts[3],
+        "ungradedCount": counts[4],
+        "correctVideoTitles": correct_video_titles,
+        "videoCourses": video_courses,
+    }
+
+
+def _homework_answer_images(rows: Any) -> list[str]:
+    images: list[str] = []
+    if isinstance(rows, list):
+        for row in rows:
+            if isinstance(row, dict):
+                url = row.get("path") or row.get("url") or row.get("fileUrl")
+                if isinstance(url, str) and url.strip():
+                    images.append(url.strip())
+            elif isinstance(row, str) and row.strip():
+                images.append(row.strip())
+    return images
+
+
+def normalize_homework_detail(detail: dict[str, Any]) -> dict[str, Any]:
+    """Normalize the mobile ``hwreport/question/getStuReportDetail`` payload (逐题详情)."""
+    detail = detail if isinstance(detail, dict) else {}
+    topics: list[dict[str, Any]] = []
+    for main in detail.get("mainTopics") or []:
+        if not isinstance(main, dict):
+            continue
+        section = str(main.get("sectionName") or "")
+        sub_topics = main.get("subTopics") if isinstance(main.get("subTopics"), list) else []
+        if not sub_topics:
+            sub_topics = [{}]
+        for sub in sub_topics:
+            if not isinstance(sub, dict):
+                sub = {}
+            result_type = _as_int(sub.get("resultType"))
+            revise_rows = sub.get("reviseProcessResList") if isinstance(sub.get("reviseProcessResList"), list) else []
+            revise: dict[str, Any] = {}
+            if revise_rows and isinstance(revise_rows[0], dict):
+                revise = revise_rows[0]
+            revise_code = _as_int(revise.get("reviseCorrectResult") if revise else None) or result_type or 0
+            result_name = _HOMEWORK_REVISE_RESULT_NAMES.get(revise_code, HOMEWORK_RESULT_NAMES.get(revise_code, "未批"))
+            comments = []
+            for comment in sub.get("correctCommentList") or []:
+                if not isinstance(comment, dict):
+                    continue
+                if _as_int(comment.get("commentType")) == 1 and comment.get("comment"):
+                    comments.append({"type": "text", "text": str(comment.get("comment"))})
+                elif _as_int(comment.get("commentType")) == 2 and comment.get("comment"):
+                    comments.append({"type": "audio", "text": str(comment.get("comment"))})
+            topics.append(
+                {
+                    "title": str(sub.get("title") or main.get("questionTitle") or ""),
+                    "group": section,
+                    "score": _to_number(revise.get("reviseStudentScore") if revise else None)
+                    if revise.get("reviseStudentScore") not in (None, "")
+                    else _to_number(sub.get("stuScore") if sub.get("stuScore") is not None else main.get("stuScore")),
+                    "resultType": revise_code,
+                    "resultName": result_name,
+                    "studentAnswer": str(sub.get("stuAnswer") or ""),
+                    "answerImages": _homework_answer_images(sub.get("submitResList")),
+                    "objective": bool(sub.get("isObjective") if sub.get("isObjective") is not None else main.get("isObjective")),
+                    "comments": comments,
+                    "correctAnswer": str(sub.get("correctAnswer") or sub.get("answer") or ""),
+                    "answerHtml": str(sub.get("answerHtml") or ""),
+                    "analysisHtml": str(sub.get("analysisHtml") or ""),
+                    "knowledge": [],
+                }
+            )
+    return {
+        "title": str(detail.get("hwTitle") or ""),
+        "description": str(detail.get("hwDescription") or ""),
+        "isPubAnswerResult": bool(detail.get("isPubAnswerResult") and detail.get("showAnswerResult")),
+        "topics": topics,
+        "answerAttachments": detail.get("answerAttachList") if isinstance(detail.get("answerAttachList"), list) else [],
+        "warnings": [],
+    }
+
+
 # --------------------------------------------------------------------------- service
 class ZhixueService:
     def __init__(self, data_dir: Path, log: Optional[logging.Logger] = None):
@@ -597,6 +786,7 @@ class ZhixueService:
         self._papers: dict[str, dict[str, Any]] = {}
         self._study_reports: dict[str, dict[str, Any]] = {}
         self._study_papers: dict[str, dict[str, Any]] = {}
+        self._student_id_cache: str = ""
         self._load_session()
         self._load_cache()
 
@@ -692,6 +882,7 @@ class ZhixueService:
             self._papers = {}
             self._study_reports = {}
             self._study_papers = {}
+            self._student_id_cache = ""
             if persist:
                 self._save_session()
                 self._clear_cache_file()
@@ -729,6 +920,7 @@ class ZhixueService:
             self._papers = {}
             self._study_reports = {}
             self._study_papers = {}
+            self._student_id_cache = ""
             try:
                 self._session_path().unlink(missing_ok=True)
             except OSError:
@@ -834,6 +1026,139 @@ class ZhixueService:
             except ZhixueError:
                 raise primary_error
 
+    # ------------------------------------------------------------------ mobile homework (mhw.zhixue.com)
+    def _mobile_student_id(self, client: ZhixueClient) -> str:
+        """Student (child) id used by the app APIs: ``curChildId`` for parent accounts."""
+        with self._lock:
+            if self._student_id_cache:
+                return self._student_id_cache
+        student_id = ""
+        get_app_info = getattr(client, "get_app_user_info", None)
+        if get_app_info is not None:
+            try:
+                info = get_app_info()
+                if isinstance(info, dict):
+                    student_id = str(info.get("curChildId") or "")
+            except ZhixueError:
+                student_id = ""
+        if not student_id:
+            get_account = getattr(client, "get_student_account", None)
+            if get_account is not None:
+                try:
+                    student = get_account()
+                    if isinstance(student, dict):
+                        student_id = str(student.get("id") or "")
+                except ZhixueError:
+                    student_id = ""
+        with self._lock:
+            self._student_id_cache = student_id
+        return student_id
+
+    def _mobile_homework_params(self, client: ZhixueClient, raw: dict[str, Any]) -> dict[str, str]:
+        """Parameters expected by the app's homework report endpoints."""
+        raw = raw if isinstance(raw, dict) else {}
+        type_dto = raw.get("homeWorkTypeDTO") if isinstance(raw.get("homeWorkTypeDTO"), dict) else {}
+        hw_type = raw.get("hwType")
+        if hw_type in (None, ""):
+            hw_type = type_dto.get("typeCode")
+        if hw_type in (None, ""):
+            hw_type = type_dto.get("code")
+        return {
+            "classId": str(raw.get("classId") or ""),
+            "hwId": str(raw.get("hwId") or raw.get("examId") or raw.get("id") or ""),
+            "hwType": "" if hw_type is None else str(hw_type),
+            "stuHwId": str(raw.get("stuHwId") or raw.get("studentHomeworkId") or ""),
+            "studentId": self._mobile_student_id(client),
+        }
+
+    def _mobile_homework_rows(self, client: ZhixueClient) -> Optional[list[dict[str, Any]]]:
+        """Homework list from the mobile app APIs (``stuapp/getStudentHomeWorkList``).
+
+        Returns ``None`` when the mobile endpoints are unavailable / failed so callers can
+        fall back to the legacy web endpoints.
+        """
+        page_fn = getattr(client, "mobile_homework_page", None)
+        if page_fn is None:
+            return None
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        succeeded = False
+        last_error: Optional[Exception] = None
+        for status in (0, 1):
+            page = 1
+            cursor = int(time.time() * 1000)
+            while page <= 30:
+                try:
+                    result = page_fn(complete_status=status, subject_code="-1", page_index=page, page_size=20, create_time=cursor)
+                    succeeded = True
+                except AuthError:
+                    raise
+                except ZhixueError as exc:
+                    last_error = exc
+                    break
+                page_rows = result.get("list") if isinstance(result, dict) else None
+                if not isinstance(page_rows, list) or not page_rows:
+                    break
+                fresh = 0
+                last_ts: Optional[float] = None
+                for row in page_rows:
+                    if not isinstance(row, dict):
+                        continue
+                    ts = _to_number(_first(row, "createTime", "beginTime"))
+                    if ts is not None and ts > 0:
+                        last_ts = ts
+                    hw_id = str(row.get("hwId") or "")
+                    if hw_id and hw_id in seen:
+                        continue
+                    if hw_id:
+                        seen.add(hw_id)
+                    rows.append(row)
+                    fresh += 1
+                if fresh == 0 or len(page_rows) < 20:
+                    break
+                page += 1
+                if last_ts:
+                    cursor = int(last_ts) if last_ts > 10_000_000_000 else int(last_ts * 1000)
+        if not succeeded:
+            self.log.warning("mobile homework list failed: %s", last_error)
+            return None
+        if not rows and last_error is not None:
+            self.log.warning("mobile homework list returned no rows: %s", last_error)
+        return rows
+
+    def _load_mobile_homework_summary(self, client: ZhixueClient, item: dict[str, Any]) -> dict[str, Any]:
+        """Fill one homework list item (score / rate / counts) from the mobile 学情报告总览."""
+        raw = item.get("raw") if isinstance(item.get("raw"), dict) else {}
+        params = self._mobile_homework_params(client, raw)
+        if not params["hwId"]:
+            raise ZhixueError("作业缺少 hwId，无法获取学情报告")
+        summary = client.mobile_homework_report_summary(params)
+        report = normalize_homework_report(summary, item)
+        total = report["total"]
+        item["score"] = total["score"] if total["score"] is not None else item.get("score")
+        if total["standardScore"] is not None:
+            item["standardScore"] = total["standardScore"]
+        if total["rate"] is not None:
+            item["rate"] = total["rate"]
+        elif item.get("rate") is None:
+            item["rate"] = _rate(item.get("score"), item.get("standardScore"))
+        item["questionCount"] = report["questionCount"]
+        item["correctCount"] = report["correctCount"]
+        item["classAvgScore"] = report["stats"]["avgScore"]
+        item["classMaxScore"] = report["stats"]["maxScore"]
+        if not item.get("subject") and report.get("subject"):
+            item["subject"] = report["subject"]
+        return report
+
+    def _find_homework_item(self, hw_id: str) -> Optional[dict[str, Any]]:
+        with self._lock:
+            homeworks = self._homeworks or {}
+            items = homeworks.get("items") or []
+        for item in items:
+            if isinstance(item, dict) and str(item.get("id") or "") == str(hw_id):
+                return item
+        return None
+
     def _build_list(self, kind: str) -> dict[str, Any]:
         client = self._require_client()
         report_type = "exam" if kind == "exam" else "homework"
@@ -848,12 +1173,24 @@ class ZhixueService:
                 if not raw_rows:
                     raise
             else:
-                # Parent sessions get 40210 from zxbReport; fall back to the H5 homework list.
-                legacy_rows = self._legacy_homework_rows(client)
-                if legacy_rows is None:
-                    raise
-                raw_rows = legacy_rows
-                source = "legacy"
+                # Parent sessions get 40210 from zxbReport; try the mobile app homework APIs first,
+                # then the legacy web homework list.
+                mobile_rows = self._mobile_homework_rows(client)
+                if mobile_rows:
+                    raw_rows = mobile_rows
+                    source = "mobile"
+                else:
+                    legacy_rows = self._legacy_homework_rows(client)
+                    if legacy_rows is None and mobile_rows is None:
+                        raise
+                    raw_rows = legacy_rows or []
+                    source = "legacy"
+        if kind == "homework" and source != "mobile" and not raw_rows:
+            # zxbReport may answer with an empty list for parent accounts; try the mobile APIs.
+            mobile_rows = self._mobile_homework_rows(client)
+            if mobile_rows:
+                raw_rows = mobile_rows
+                source = "mobile"
 
         items = [normalize_report_item(row, kind) for row in raw_rows if isinstance(row, dict)]
         items = [it for it in items if it["id"]]
@@ -865,6 +1202,9 @@ class ZhixueService:
 
         def load(item: dict[str, Any]) -> dict[str, Any]:
             try:
+                if source == "mobile":
+                    self._load_mobile_homework_summary(client, item)
+                    return item
                 detail = self._fetch_detail(client, item["id"])
                 norm = normalize_report_detail(detail)
                 item["subjects"] = norm["subjects"]
@@ -975,6 +1315,50 @@ class ZhixueService:
         return result
 
     # ------------------------------------------------------------------ study report (学情报告)
+    def _build_mobile_homework_report(self, client: ZhixueClient, hw_id: str) -> Optional[dict[str, Any]]:
+        """作业学情报告 from the mobile app API.  ``None`` when the homework is not mobile-sourced."""
+        with self._lock:
+            homeworks = self._homeworks or {}
+            source = homeworks.get("source")
+        item = self._find_homework_item(hw_id)
+        if source != "mobile" or item is None:
+            return None
+        raw = item.get("raw") if isinstance(item.get("raw"), dict) else {}
+        params = self._mobile_homework_params(client, raw)
+        summary = client.mobile_homework_report_summary(params)
+        report = normalize_homework_report(summary, item)
+        report.update(
+            {
+                "examId": hw_id,
+                "reportType": "homework",
+                "examName": report.get("hwTitle") or item.get("name") or "",
+                "source": "mobile",
+                "date": item.get("date") or "",
+            }
+        )
+        return report
+
+    def get_homework_detail(self, hw_id: str, force: bool = False) -> dict[str, Any]:
+        """作业逐题详情 from the mobile app API (``hwreport/question/getStuReportDetail``)."""
+        key = f"homework-detail:{hw_id}"
+        with self._lock:
+            if not force and key in self._study_papers:
+                return self._study_papers[key]
+        item = self._find_homework_item(hw_id)
+        if item is None:
+            raise ZhixueError("未找到该作业，请刷新作业列表后重试")
+        client = self._require_client()
+        raw = item.get("raw") if isinstance(item.get("raw"), dict) else {}
+        params = self._mobile_homework_params(client, raw)
+        detail = client.mobile_homework_report_detail(params)
+        result = normalize_homework_detail(detail)
+        result["hwId"] = hw_id
+        if not result.get("title"):
+            result["title"] = item.get("name") or ""
+        with self._lock:
+            self._study_papers[key] = result
+        return result
+
     def get_study_report(self, exam_id: str, report_type: str = "exam", force: bool = False) -> dict[str, Any]:
         """Full 学情报告 for one exam / homework: total, subjects, diagnosis and level trend."""
         key = f"{report_type}:{exam_id}"
@@ -982,6 +1366,12 @@ class ZhixueService:
             if not force and key in self._study_reports:
                 return self._study_reports[key]
         client = self._require_client()
+        if report_type == "homework":
+            mobile_report = self._build_mobile_homework_report(client, exam_id)
+            if mobile_report is not None:
+                with self._lock:
+                    self._study_reports[key] = mobile_report
+                return mobile_report
         detail = self._fetch_detail(client, exam_id)
         norm = normalize_report_detail(detail)
         total = norm.get("total") or {}

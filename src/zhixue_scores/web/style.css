@@ -321,3 +321,23 @@ input, textarea, select { font-family: inherit; font-size: 14px; }
 .ans-img { max-width: 130px; max-height: 90px; border-radius: 6px; border: 1px solid var(--line); cursor: zoom-in; background: #fff; vertical-align: middle; }
 .ans-text { font-weight: 600; }
 .topic-analysis-row td { background: #fafbfe; color: var(--ink-2); font-size: 12.5px; padding-top: 0; }
+
+/* ---------- homework study report (mobile app data) ---------- */
+.tag.half { background: #fff4db; color: #b45309; }
+.hw-stat-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.hw-stat-value { font-size: 16px !important; font-weight: 700; line-height: 1.4; word-break: break-word; }
+.hw-legend { margin: 2px 0 12px; flex-wrap: wrap; }
+.study-legend .dot.right { background: var(--green); }
+.study-legend .dot.half-right { background: #f0a020; margin-left: 8px; }
+.study-legend .dot.wrong { background: var(--red); margin-left: 8px; }
+.study-legend .dot.not-view { background: #cbd5e1; margin-left: 8px; }
+.hw-group { margin-top: 14px; }
+.hw-group-title { font-size: 13px; font-weight: 700; color: var(--ink-2); margin-bottom: 8px; }
+.hw-q-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.hw-q-chip { position: relative; min-width: 42px; height: 42px; padding: 0 8px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13.5px; border: 1px solid transparent; }
+.hw-q-chip.r-1 { background: var(--red-soft); color: var(--red); border-color: #f7c9c9; }
+.hw-q-chip.r-2 { background: var(--green-soft); color: var(--green); border-color: #bfe6cd; }
+.hw-q-chip.r-3 { background: #fff4db; color: #b45309; border-color: #f5d9a5; }
+.hw-q-chip.r-4, .hw-q-chip.r-0, .hw-q-chip.r-5 { background: #f1f5f9; color: var(--ink-3); border-color: #e2e8f0; }
+.hw-q-badge { position: absolute; top: -7px; right: -7px; width: 17px; height: 17px; border-radius: 50%; background: #4f6ef7; color: #fff; font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.hw-q-badge.cmt { right: auto; left: -7px; background: #f0a020; }
