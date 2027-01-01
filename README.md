@@ -2,26 +2,24 @@
 
 Windows 桌面小工具：登录你自己的智学网账号，查看、趋势分析和导出**每一次考试与作业的成绩**。
 
-> 数据只保存在你自己的电脑上：登录 Cookie 存在 `%APPDATA%\ZhixueScores\session.json`，不会上传到任何第三方服务器。
+> 数据只保存在你自己的电脑上：登录令牌存在 `%APPDATA%\ZhixueScores\session.json`，不会上传到任何第三方服务器。
 
 ## 功能
 
-- **登录**：支持两种方式
-  - 账号密码登录：软件会打开系统 Edge / Chrome，自动填好账号密码，你只需完成人机验证（滑块 / 图形），登录成功后窗口自动关闭。
-  - Cookie 登录：在浏览器登录智学网网页版后，把 Cookie 粘贴进软件即可（最稳定）。
+- **登录**：账号密码登录，**与手机 App 使用同一套协议**——不打开浏览器、不需要扫码、不需要粘贴 Cookie。
+  - 密码在本机用客户端同款算法（RC4，密钥 `iflytek_pass_edp`，与 App 的 `jniEncryptPwd` 一致）加密后，直接提交到手机端登录接口 `POST https://www.zhixue.com/container/app/login?`；
+  - 登录成功后用返回的 `token` 鉴权（请求头 `sucUserToken` + `userId` 加密头 + `token` 参数，以及 App 的 `authbizcode / authguid / authtimestamp / authtoken` 签名头与设备头）；
+  - 账号密码错误等失败情况会按接口返回的 `errorCode` 给出中文提示（如 `1002` →「账号或密码错误」）；该手机端登录接口本身没有图形验证码 / 滑块环节，连续输错也只会返回 `1002`。
 - **总览**：考了几次、最近一次考试 / 作业得分、平均得分率、总分走势、最近一次考试各科得分率。
 - **考试**：按时间倒序列出全部考试，点开可看总分、各科得分 / 满分 / 得分率 / 排名。
-- **作业**：列出全部作业及得分（含题目数、答对题数、班级平均分 / 最高分），点开可看科目明细。
-  - 学生账号：优先走 `zxbReport` 作业接口；
-  - 家长账号（`zxbReport` 返回 40210）：改走**手机端（App）作业接口**——用网页登录态换取 `middleweb/newToken`，再请求 `mhw.zhixue.com` 的 `stuapp/getStudentHomeWorkList`（作业列表）与 `hwreport/student/studentReport`（作业学情报告总览）；
-  - 若手机端接口不可用，再回退到 H5 报告页的 `reportList/baseInfo` + `getUserExamList?reportType=homework`。
-- **学情报告**（对齐智学网手机 App 的「学情报告」）：选择一次考试或作业即可查看
-  - 主报告：总分 / 满分 / 得分率、各科得分与等第标签（如「很赞」「偏科」）；
-  - 学科诊断：发挥水平条形图、诊断点评（如「尽管生物学不错，但英语附加有些偏科哦」）；
-  - 成绩等第趋势：班级 / 年级两档等第（A/B/C/D/E）变化；
-  - 单科「学科报告」：知识点权重与掌握程度、本科等第趋势、逐题得分与我的答案 / 正确答案 / 解析、答题卡原图；
-  - **作业学情报告**（手机端 `hwreport/student/studentReport` + `hwreport/question/getStuReportDetail`）：我的得分 / 得分率、班级平均分 / 最高分、提交时间、用时与班级平均用时、批改人，按题型分组的逐题对错色块（正确 / 半对 / 错误 / 未批，含「优」「评」角标），点「查看逐题详情」可看每题我的答案（含作答图片）、批改结果、得分与老师评语。
-- **答题详情**：每科可进一步查看逐题得分、错题解析（题目 / 我的答案 / 正确答案 / 解析）、已批改答题卡图片。
+- **作业**：列出全部作业及得分、科目、类型、得分率——数据来自手机端 `POST /zhixuebao/report/getPageAllExamList`（`reportType=homework`）；
+  - 同时会尝试 App 的作业 H5 接口（`mhw.zhixue.com` 的 `stuapp/getStudentHomeWorkList` 与 `hwreport/student/studentReport`），把 `hwId / classId / stuHwId` 等参数合并进作业条目，用于「作业学情报告」和逐题详情；该接口不可用时自动只用手机端主接口，不影响列表与得分。
+- **学情报告**（对齐智学网手机 App 的「学情报告」，数据全部来自手机端接口）：
+  - 主报告：`POST /zhixuebao/report/getRecentAllExamInfo` 取总分 / 满分 / 得分率与各科成绩；`POST app.zhixue.com/study/newreport/paper/getScoreGap` 取各科班级平均分、最高分与分差；
+  - 各科满分与得分率：`GET /zhixuebao/report/getPaperAnalysis` 逐题得分汇总得到（手机端列表接口不直接给单科满分），同时统计题目数与失分题数；
+  - 单科「学科报告」：知识点掌握表（由逐题解析中的知识点汇总：题目占比 / 我的得分率）、逐题得分与我的答案 / 正确答案 / 解析、本科历次考试得分率走势；
+  - **作业学情报告**（手机端 `hwreport/student/studentReport` + `hwreport/question/getStuReportDetail`）：我的得分 / 得分率、班级平均分 / 最高分、提交时间、用时与班级平均用时、批改人，按题型分组的逐题对错色块（正确 / 半对 / 错误 / 未批，含「优」「评」角标），点「查看逐题详情」可看每题我的答案（含作答图片）、批改结果、得分与老师评语；作业不带 H5 参数时自动回退为考试式报告（各科成绩 + 逐题解析）。
+- **答题详情**：每科可进一步查看逐题得分（题号 / 得分 / 满分 / 得分率），由 `GET /zhixuebao/report/getPaperAnalysis` 逐题解析生成。
 - **成绩趋势**：选择总分或任意科目，查看得分率 / 原始分数随考试的变化，以及最高、最低、平均分。
 - **导出**：一键导出 Excel（`.xlsx`）或 CSV，文件保存在 `%APPDATA%\ZhixueScores\exports\`，可直接打开所在文件夹。
 
@@ -39,7 +37,7 @@ Windows 桌面小工具：登录你自己的智学网账号，查看、趋势分
 | --- | --- |
 | ![学情报告](docs/screenshots/study-report.png) | ![学科报告](docs/screenshots/study-paper.png) |
 
-（前五张截图使用演示数据；学情报告两张为真实账号数据，已做匿名处理）
+（截图为早期版本界面示意：登录页、学情报告与学科报告的板块已随手机端接口调整，实际以最新版为准）
 
 ## 下载使用
 
@@ -87,14 +85,13 @@ pyinstaller --noconfirm --clean packaging/zhixue-scores.spec
 
 ```
 src/zhixue_scores/
-  api_client.py      # 智学网 HTTP 客户端（Cookie + XToken 签名、zxbReport / zhixuebao 接口、手机端 mhw 作业接口）
-  login_browser.py   # Playwright 驱动系统 Edge / Chrome 完成账号密码登录
-  service.py         # 登录态管理、考试/作业/答题详情聚合、学情报告（诊断/知识点/等第趋势/逐题答案）、本地缓存
+  api_client.py      # 智学网手机端协议客户端（RC4 密码登录、token/签名/设备请求头、报告/解析/学情与作业 H5 接口）
+  service.py         # 登录态管理、考试/作业/答题详情聚合、学情报告（各科对比/知识点/逐题答案/走势）、本地缓存
   exporter.py        # Excel / CSV 导出
   server.py          # 127.0.0.1 本地 JSON API 与静态页面
   web/               # 前端页面（原生 JS + ECharts，全部本地资源，无外网依赖）
   __main__.py        # 入口：本地服务 + pywebview 桌面窗口（失败时回退系统浏览器）
-tools/probe.py       # 开发工具：用真实 Cookie 抓取原始接口响应，方便适配接口变化
+tools/probe.py       # 开发工具：用真实账号登录后抓取手机端原始接口响应，方便适配接口变化
 tests/               # 单元测试（解析、聚合、导出、本地服务）
 packaging/           # PyInstaller spec / 启动脚本 / 图标
 ```
@@ -106,19 +103,19 @@ pip install -r requirements.txt pytest
 python -m pytest -q
 ```
 
-接口适配：智学网接口可能变动，可用 `tools/probe.py` 把真实响应导出到 `probe_out/` 逐项核对（Cookie 本身不会被写出）：
+接口适配：智学网接口可能变动，可用 `tools/probe.py` 用你自己的账号登录后把手机端原始响应导出到 `probe_out/` 逐项核对（密码不会被写出）：
 
 ```bash
-python tools/probe.py --cookie-file cookie.txt --with-legacy --with-mobile --out probe_out
+python tools/probe.py --username 13xxxxxxxxx --out probe_out    # 密码可写在 ZHIXUE_PASSWORD 环境变量里
 ```
 
-`--with-mobile` 会额外探测手机端作业接口（token、作业列表、作业学情报告总览 / 逐题详情），便于核对返回字段。
+会依次抓取：登录结果（token 打码）、`getUserInfo`、最近考试、考试/作业列表、考试报告、单科逐题解析、班级对比（`getScoreGap` / `getReportCard`）、失分题 / 分数分布、试卷 H5 入口，以及作业 H5 列表与作业学情报告。
 
 ## 免责声明
 
 本项目仅供个人学习与技术交流，仅用于查询**你自己合法账号**的成绩，不提供任何账号信息，不做批量抓取或作弊用途。接口来自智学网公开网页端/App 端，若官方调整接口导致部分功能不可用，欢迎反馈。
 
-接口调研参考了开源项目 [anwenhu/zhixuewang-python](https://github.com/anwenhu/zhixuewang-python) 与 [JerryPig678/zhixuewang_http](https://github.com/JerryPig678/zhixuewang_http)（zxbReport 作业/考试接口），以及 [LSCube7/Zhixue_Helper](https://github.com/LSCube7/Zhixue_Helper)（手机端 `mhw.zhixue.com` 作业接口与 `middleweb/newToken` 换取方式）。
+接口调研参考了 [anwenhu/zhixuewang-python](https://github.com/anwenhu/zhixuewang-python)、手机端接口仓库 [HFunction2013/ZhixueWangApi](https://github.com/HFunction2013/ZhixueWangApi)（登录与全部接口清单）、反编译的手机 App 源码（`com.iflytek.elpmobile.smartlearning` 1.8.2624，核对请求头、参数与响应模型），以及 [LSCube7/Zhixue_Helper](https://github.com/LSCube7/Zhixue_Helper)（手机端 `mhw.zhixue.com` 作业接口）。
 
 ## License
 

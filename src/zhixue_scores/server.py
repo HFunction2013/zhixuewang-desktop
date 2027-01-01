@@ -155,10 +155,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self._read_json()
         service = self.server.service
         try:
-            if path == "/api/login/cookie":
-                user = service.login_cookie(str(body.get("cookie") or ""))
-                self._ok({"user": user})
-            elif path == "/api/login/password":
+            if path == "/api/login/password":
                 user = service.login_password(str(body.get("username") or ""), str(body.get("password") or ""))
                 self._ok({"user": user})
             elif path == "/api/logout":

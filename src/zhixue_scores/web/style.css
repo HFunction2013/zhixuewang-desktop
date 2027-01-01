@@ -304,6 +304,7 @@ input, textarea, select { font-family: inherit; font-size: 14px; }
 .study-subject-score { font-size: 22px; font-weight: 800; color: var(--ink); }
 .study-subject-score small { font-size: 12px; color: var(--ink-3); font-weight: 500; }
 .study-subject-btn { margin-top: 2px; justify-content: center; }
+.study-subject-meta { min-height: 16px; font-size: 12px; }
 .study-row { margin-bottom: 16px; }
 .study-diag-chart { height: 300px; }
 .study-trend-chart { height: 260px; }

@@ -1,16 +1,18 @@
-"""Dump raw Zhixuewang API responses to JSON files.
+"""Dump raw Zhixuewang mobile-protocol API responses to JSON files.
 
 Used during development (and to verify a fresh login) against a real account:
 
-    python tools/probe.py --cookie-file cookie.txt --out probe_out
+    python tools/probe.py --username 13xxxxxxxxx --out probe_out
 
-The cookie text is never written to the output directory.
+The password is read from ``--password`` or the ``ZHIXUE_PASSWORD`` environment variable and
+is never written to the output directory.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -23,10 +25,7 @@ from zhixue_scores.api_client import AuthError, ZhixueClient  # noqa: E402
 
 def dump(out_dir: Path, name: str, data, error: Exception | None = None) -> None:
     path = out_dir / f"{name}.json"
-    if error is not None:
-        payload = {"__error__": f"{type(error).__name__}: {error}"}
-    else:
-        payload = data
+    payload = {"__error__": f"{type(error).__name__}: {error}"} if error is not None else data
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     if error is not None:
         print(f"[ERR ] {name}: {type(error).__name__}: {error}")
@@ -45,135 +44,106 @@ def safe(fn, *args, **kwargs):
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--cookie", help="Cookie header string")
-    group.add_argument("--cookie-file", help="file containing the cookie string")
+    parser.add_argument("--username", help="Zhixuewang account (phone / exam id / username)")
+    parser.add_argument("--password", help="password (or set ZHIXUE_PASSWORD)")
     parser.add_argument("--out", default="probe_out")
-    parser.add_argument("--with-legacy", action="store_true", help="also probe legacy zhixuebao endpoints")
-    parser.add_argument("--with-mobile", action="store_true", help="also probe the mobile app homework endpoints (mhw.zhixue.com)")
+    parser.add_argument("--skip-homework-h5", action="store_true", help="skip mhw.zhixue.com probes")
     args = parser.parse_args()
 
-    cookie_text = args.cookie if args.cookie else Path(args.cookie_file).read_text(encoding="utf-8")
+    username = args.username or os.environ.get("ZHIXUE_USERNAME")
+    password = args.password or os.environ.get("ZHIXUE_PASSWORD")
+    if not username or not password:
+        parser.error("provide --username and --password (or ZHIXUE_USERNAME / ZHIXUE_PASSWORD)")
+
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     client = ZhixueClient()
-    client.set_cookies(cookie_text)
-    print(f"cookies: {sorted(c.name for c in client.session.cookies)}")
+    login_info, err = safe(client.login, username, password)
+    if err is not None or not isinstance(login_info, dict):
+        print("login failed:", err)
+        return 1
+    dump(out_dir, "00_login", {k: ("***" if k == "token" else v) for k, v in login_info.items()})
+    print("login ok, role:", login_info.get("role"))
 
-    data, err = safe(client.get_current_user)
-    dump(out_dir, "01_current_user", data, err)
-    role = (data or {}).get("role") if isinstance(data, dict) else None
-    print("role:", role)
-
-    data, err = safe(client.get_student_account)
-    dump(out_dir, "02_student_account", data, err)
-
-    data, err = safe(client.get_xtoken, True)
-    if data:
-        dump(out_dir, "03_xtoken", {"token_length": len(data), "prefix": data[:12] + "..."}, None)
+    info, err = safe(client.get_user_info)
+    dump(out_dir, "01_user_info", info, err)
+    info = info if isinstance(info, dict) else {}
+    role = str(login_info.get("role") or "student").lower()
+    children_id = ""
+    stu_id = ""
+    if role != "student":
+        children_id = str(info.get("curChildId") or "")
+        if not children_id:
+            for child in login_info.get("childrens") or []:
+                stu = child.get("userInfo") if isinstance(child, dict) else {}
+                if isinstance(child, dict) and (child.get("isChange") or not children_id):
+                    children_id = str(stu.get("id") or child.get("id") or "")
+        stu_id = children_id
     else:
-        dump(out_dir, "03_xtoken", None, err)
+        stu_id = str(info.get("curChildId") or login_info.get("id") or "")
+    print("childrenId:", children_id, "studentId:", stu_id)
 
-    data, err = safe(client.get_page_reports, "exam", 1, 20)
-    dump(out_dir, "04_exam_list_page1", data, err)
-    exam_id = None
-    if isinstance(data, dict):
-        rows = data.get("examInfoList") or data.get("list") or []
-        if rows and isinstance(rows[0], dict):
-            exam_id = rows[0].get("examId") or rows[0].get("reportId") or rows[0].get("id")
+    data, err = safe(client.get_recent_exam)
+    dump(out_dir, "02_recent_exam", data, err)
+
+    data, err = safe(client.get_all_reports, "exam", children_id)
+    dump(out_dir, "03_exam_list", data, err)
+    exam_id = str(data[0].get("examId") or "") if isinstance(data, list) and data else ""
     print("first exam id:", exam_id)
 
-    data, err = safe(client.get_page_reports, "homework", 1, 20)
-    dump(out_dir, "05_homework_list_page1", data, err)
-    hw_id = None
-    if isinstance(data, dict):
-        rows = data.get("examInfoList") or data.get("list") or []
-        if rows and isinstance(rows[0], dict):
-            hw_id = rows[0].get("examId") or rows[0].get("reportId") or rows[0].get("id")
+    data, err = safe(client.get_all_reports, "homework", children_id)
+    dump(out_dir, "04_homework_list", data, err)
+    hw_id = str(data[0].get("examId") or "") if isinstance(data, list) and data else ""
     print("first homework id:", hw_id)
 
-    paper_ids: list[tuple[str, str, str]] = []
-    for label, rid in (("06_report_main_exam", exam_id), ("07_report_main_homework", hw_id)):
+    for label, rid in (("05_report_main_exam", exam_id), ("06_report_main_homework", hw_id)):
         if not rid:
             continue
-        data, err = safe(client.get_report_main, rid)
-        dump(out_dir, label, data, err)
-        if isinstance(data, dict):
-            papers = data.get("paperList") or []
+        detail, err = safe(client.get_report_main, rid, children_id)
+        dump(out_dir, label, detail, err)
+        paper_id = ""
+        if isinstance(detail, dict):
+            papers = detail.get("subjectScores") or []
             if papers and isinstance(papers[0], dict):
-                pid = papers[0].get("paperId") or papers[0].get("topicSetId") or ""
-                pname = papers[0].get("subjectName") or papers[0].get("paperName") or ""
-                if pid:
-                    paper_ids.append((label, str(rid), str(pid)))
-                    print(f"{label}: first paper", pid, pname)
+                paper_id = str(papers[0].get("topicSetId") or papers[0].get("paperId") or "")
+                print(f"{label}: first paper", paper_id, papers[0].get("subjectName"))
+        if label.startswith("05"):
+            if paper_id:
+                data, err = safe(client.get_paper_analysis, paper_id, children_id)
+                dump(out_dir, "07_paper_analysis", data, err)
+                data, err = safe(client.get_knowledge_category, paper_id, children_id)
+                dump(out_dir, "08_knowledge_category", data, err)
+            data, err = safe(client.get_score_gap, rid, children_id)
+            dump(out_dir, "09_score_gap", data, err)
+            data, err = safe(client.get_report_card, rid, children_id)
+            dump(out_dir, "10_report_card", data, err)
+        elif paper_id:
+            data, err = safe(client.get_lost_topics, paper_id, children_id)
+            dump(out_dir, "11_lost_topics", data, err)
+            data, err = safe(client.get_score_distribution, paper_id, children_id)
+            dump(out_dir, "12_score_distribution", data, err)
 
-    if exam_id:
-        data, err = safe(client.get_subject_diagnosis, exam_id)
-        dump(out_dir, "08_subject_diagnosis_exam", data, err)
+    data, err = safe(client.get_paper_url)
+    dump(out_dir, "13_paper_url", data, err)
 
-    for label, rid, pid in paper_ids[:2]:
-        data, err = safe(client.get_check_sheet, rid, pid)
-        dump(out_dir, f"09_check_sheet_{label}", data, err)
-
-    if args.with_legacy:
-        data, err = safe(client.legacy_academic_years)
-        dump(out_dir, "10_legacy_academic_years", data, err)
-        years = data if isinstance(data, list) else []
-        if years and isinstance(years[0], dict):
-            begin, end = str(years[0].get("beginTime") or ""), str(years[0].get("endTime") or "")
-            data, err = safe(client.legacy_page_exams, 1, begin, end)
-            dump(out_dir, "11_legacy_exam_list_page1", data, err)
-            data, err = safe(client.legacy_recent_exam, begin, end)
-            dump(out_dir, "12_legacy_recent_exam", data, err)
-        if exam_id:
-            data, err = safe(client.legacy_report_main, exam_id)
-            dump(out_dir, "13_legacy_report_main", data, err)
-        for label, rid, pid in paper_ids[:1]:
-            data, err = safe(client.legacy_check_sheet, rid, pid)
-            dump(out_dir, "14_legacy_check_sheet", data, err)
-            data, err = safe(client.legacy_error_book, rid, pid)
-            dump(out_dir, "15_legacy_error_book", data, err)
-
-    if args.with_mobile:
-        data, err = safe(client.get_mobile_token, True)
-        if data:
-            dump(out_dir, "20_mobile_token", {"token_length": len(data), "prefix": data[:12] + "..."}, None)
-        else:
-            dump(out_dir, "20_mobile_token", None, err)
-        data, err = safe(client.get_app_user_info)
-        dump(out_dir, "21_app_user_info", data, err)
-        child_id = ""
-        if isinstance(data, dict):
-            child_id = str(data.get("curChildId") or "")
-        student = (client.get_student_account() if hasattr(client, "get_student_account") else {}) or {}
-        if not child_id and isinstance(student, dict):
-            child_id = str(student.get("id") or "")
-        print("curChildId:", child_id)
-        data, err = safe(client.mobile_homework_subjects)
-        dump(out_dir, "22_mobile_homework_subjects", data, err)
-        mobile_rows: list[dict] = []
-        for status in (0, 1):
-            data, err = safe(client.mobile_homework_page, status, "-1", 1, 20, None)
-            dump(out_dir, f"23_mobile_homework_list_status{status}", data, err)
-            if isinstance(data, dict) and isinstance(data.get("list"), list):
-                mobile_rows.extend([r for r in data["list"] if isinstance(r, dict)])
-        if mobile_rows:
-            row = mobile_rows[0]
-            type_dto = row.get("homeWorkTypeDTO") if isinstance(row.get("homeWorkTypeDTO"), dict) else {}
+    if not args.skip_homework_h5:
+        page, err = safe(client.mobile_homework_page)
+        dump(out_dir, "14_homework_h5_list", page, err)
+        rows = page.get("list") if isinstance(page, dict) else None
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            row = rows[0]
             params = {
                 "classId": str(row.get("classId") or ""),
                 "hwId": str(row.get("hwId") or ""),
-                "hwType": str(row.get("hwType") if row.get("hwType") is not None else (type_dto.get("typeCode") or "")),
+                "hwType": str(row.get("hwType") or ""),
                 "stuHwId": str(row.get("stuHwId") or ""),
-                "studentId": child_id,
+                "studentId": stu_id,
             }
-            print("first mobile homework params:", params)
-            data, err = safe(client.mobile_homework_report_summary, params)
-            dump(out_dir, "24_mobile_homework_report_summary", data, err)
-            data, err = safe(client.mobile_homework_report_detail, params)
-            dump(out_dir, "25_mobile_homework_report_detail", data, err)
-
-    print(f"done -> {out_dir.resolve()}")
+            summary, err = safe(client.mobile_homework_report_summary, params)
+            dump(out_dir, "15_homework_h5_report", summary, err)
+            detail, err = safe(client.mobile_homework_report_detail, params)
+            dump(out_dir, "16_homework_h5_report_detail", detail, err)
+    print("done ->", out_dir.resolve())
     return 0
 
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zhixuewang-desktop"
-version = "1.2.0"
+version = "1.3.0"
 description = "Windows desktop app: view, chart and export your own Zhixuewang (智学网) exam and homework scores"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -13,7 +13,6 @@ keywords = ["zhixuewang", "zhixue", "智学网", "scores", "desktop"]
 dependencies = [
     "requests>=2.31.0",
     "openpyxl>=3.1.2",
-    "playwright>=1.44.0",
     "pywebview>=5.3; sys_platform == 'win32'",
 ]
 

@@ -211,10 +211,6 @@
         <div class="login-sub">登录后即可查看你本人每一次考试和作业的成绩</div>
       </div>
     </div>
-    <div class="tabs" id="loginTabs">
-      <button class="tab active" data-tab="password">账号密码登录</button>
-      <button class="tab" data-tab="cookie">Cookie 登录</button>
-    </div>
 
     <div class="tab-panel active" id="tab-password">
       <label class="field"><span>智学网账号</span>
@@ -223,26 +219,8 @@
       <label class="field"><span>密码</span>
         <input type="password" id="loginPassword" placeholder="智学网登录密码" autocomplete="current-password">
       </label>
-      <button class="btn primary block" id="passwordLoginBtn">登录（会打开浏览器完成验证）</button>
-      <p class="hint">点击登录后会弹出一个浏览器窗口并自动填好账号密码，你只需要在窗口里完成滑块 / 图形验证；登录成功后窗口会自动关闭。如果自动填充失败，也可以直接在这个窗口里手动登录。</p>
-    </div>
-
-    <div class="tab-panel" id="tab-cookie">
-      <label class="field"><span>网页端 Cookie</span>
-        <textarea id="loginCookie" rows="5" placeholder="在浏览器登录 www.zhixue.com 后，复制请求里的 Cookie 整行内容粘贴到这里"></textarea>
-      </label>
-      <button class="btn primary block" id="cookieLoginBtn">使用 Cookie 登录</button>
-      <details class="help">
-        <summary>怎么获取 Cookie？</summary>
-        <ol>
-          <li>用 Edge / Chrome 打开 <b>www.zhixue.com</b> 并登录。</li>
-          <li>按 <b>F12</b> 打开开发者工具，切换到 <b>网络（Network）</b> 面板，刷新页面。</li>
-          <li>点开左侧任意一条请求，在 <b>请求标头（Request Headers）</b> 中找到 <b>Cookie</b>，复制整行的值粘贴到上面。</li>
-        </ol>
-        <p>或者：在开发者工具 <b>控制台（Console）</b> 里运行下面这行代码，Cookie 会自动复制到剪贴板：</p>
-        <pre class="code" id="cookieBookmarklet">javascript:(function(){var t=document.createElement('textarea');t.value=document.cookie;document.body.appendChild(t);t.select();document.execCommand('copy');document.body.removeChild(t);alert('Cookie 已复制');})()</pre>
-        <button class="btn small" id="copyBookmarkletBtn">复制这段代码</button>
-      </details>
+      <button class="btn primary block" id="passwordLoginBtn">登录</button>
+      <p class="hint">与手机 App 相同的登录方式：密码在本机按客户端同款算法加密后直接提交给智学网手机端接口，不打开浏览器、不需要扫码或粘贴 Cookie。</p>
     </div>
     <div class="login-error hidden" id="loginError"></div>
   </div>
