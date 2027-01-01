@@ -37,6 +37,13 @@ APP_BASE_URL = "https://app.zhixue.com"
 # The app's homework 学情报告 is an H5 page served from this host.  The H5 bundle calls these
 # endpoints with the very same login token (the WebView receives it through the JS bridge).
 MOBILE_BASE_URL = "https://mhw.zhixue.com"
+# 家长端「学情报告 → 作业报告」H5 (parentapp/htmHwReport) endpoints:
+#   * ali-bg gateway: homework list + package entitlement (parent token, requires sucOriginAppKey)
+#   * gece backend: student token exchange + per-homework report info/detail
+PARENT_REPORT_BASE_URL = "https://ali-bg.zhixue.com"
+GECE_BASE_URL = "https://gece.zhixue.com"
+PARENT_REPORT_REFERER = "https://www.zhixue.com/parentapp/htmHwReport/index.html"
+PARENT_ORIGIN_APP_KEY = "zhixue_parent"
 
 RC4_KEY = b"iflytek_pass_edp"
 AUTH_SALT = "iflytek!@#123student"
@@ -839,6 +846,195 @@ class ZhixueClient:
     def get_zxb_homework_subjects(self) -> dict[str, Any]:
         """Whether the child supports 练习报告 (homework) and the subject codes to filter by."""
         payload = self._zxb_request("GET", "/report/getSupportHomeworkAndPriSubject")
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
+    # ------------------------------------------------------------------ 家长端 作业报告 H5 (htmHwReport)
+    def _h5_headers(self, token: str, include_origin_key: bool = False) -> dict[str, str]:
+        """Headers used by the parent report H5 (same auth salt as ``_sign_headers``).
+
+        The report gateway picks the parent variant of an endpoint from
+        ``sucOriginAppKey: zhixue_parent``; without it ``getExamResultEntrance`` keeps
+        returning the legacy 成绩查询 (student) page.  The teacher-side report host
+        ``gece.zhixue.com`` does not expect that key.
+        """
+        if not token:
+            raise AuthError("请先登录")
+        guid = str(uuid.uuid4())
+        timestamp = str(int(time.time() * 1000))
+        sig = hashlib.md5((guid + timestamp + AUTH_SALT).encode("utf-8")).hexdigest()
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 Mobile Safari/537.36",
+            "Referer": PARENT_REPORT_REFERER,
+            "Origin": BASE_URL,
+            "token": token,
+            "sucUserToken": token,
+            "authbizcode": "0001",
+            "authguid": guid,
+            "authtimestamp": timestamp,
+            "authtoken": sig,
+        }
+        if include_origin_key:
+            headers["sucOriginAppKey"] = PARENT_ORIGIN_APP_KEY
+        return headers
+
+    def _h5_request(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: Optional[dict[str, Any]] = None,
+        json_body: Optional[dict[str, Any]] = None,
+        token: str = "",
+        include_origin_key: bool = False,
+        timeout: int = 30,
+    ) -> dict[str, Any]:
+        tok = token or self.token
+        headers = self._h5_headers(tok, include_origin_key=include_origin_key)
+        query = {k: v for k, v in (params or {}).items() if v is not None and v != ""}
+        upper = method.upper()
+        body: Optional[dict[str, Any]] = None
+        if upper == "GET":
+            query["token"] = tok
+        else:
+            headers["Content-Type"] = "application/json"
+            body = {k: v for k, v in (json_body or {}).items() if v is not None and v != ""}
+            body.setdefault("token", tok)
+        r = self.session.request(
+            upper,
+            url,
+            params=query or None,
+            json=body if body is not None else None,
+            headers=headers,
+            timeout=timeout,
+        )
+        if r.status_code in (301, 302, 401, 403):
+            raise AuthError("登录状态已失效，请重新登录")
+        if not r.ok:
+            raise ZhixueError(f"请求失败（HTTP {r.status_code}）：{url}")
+        text = (r.text or "").strip()
+        if not text:
+            return {}
+        try:
+            parsed = r.json()
+        except ValueError:
+            raise ZhixueError(f"接口返回了无法解析的内容：{text[:200]}")
+        if not isinstance(parsed, dict):
+            return {"result": parsed}
+        code = parsed.get("errorCode", parsed.get("code"))
+        if code not in (None, 0, "0", "200", "200000"):
+            msg = parsed.get("errorInfo") or parsed.get("info") or parsed.get("message") or str(code)
+            if str(code) in ("3001", "3003", "40201", "1111", "0001"):
+                raise AuthError(f"登录状态已失效，请重新登录（{msg}）")
+            raise ZhixueError(f"接口返回错误：{msg}（code={code}）", code=code, payload=parsed)
+        return parsed
+
+    def get_report_user_info(self) -> dict[str, Any]:
+        """Current child + school of the parent account for the 作业报告 H5."""
+        payload = self._h5_request(
+            "GET",
+            BASE_URL + "/tfbreportService/api/ist/getUserInfo",
+            include_origin_key=True,
+        )
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def get_parent_report_pkg(self) -> dict[str, Any]:
+        """Package entitlement flags (``homeWorkPkgFlag`` / ``examPkgFlag``)."""
+        payload = self._h5_request(
+            "GET",
+            PARENT_REPORT_BASE_URL + "/api-parentReport/report/common/queryUserPkg",
+            include_origin_key=True,
+        )
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def get_report_student_token(self, student_id: str) -> str:
+        """Exchange the parent token for the child's report token (gece backend)."""
+        payload = self._h5_request(
+            "POST",
+            GECE_BASE_URL + "/api-school-book/api/platform/wow/getStuTokenById",
+            json_body={"token": self.token, "studentId": student_id},
+        )
+        result = payload.get("result")
+        if isinstance(result, dict):
+            return str(result.get("token") or "")
+        return ""
+
+    def get_homework_report_subjects(
+        self, student_id: str, school_id: str, student_token: str = ""
+    ) -> list[dict[str, Any]]:
+        payload = self._h5_request(
+            "GET",
+            GECE_BASE_URL + "/api-platform-report/api/platform/wow/getSupportSubject",
+            params={"studentId": student_id, "schoolId": school_id},
+            token=student_token,
+        )
+        result = payload.get("result")
+        if not isinstance(result, list):
+            return []
+        return [row for row in result if isinstance(row, dict)]
+
+    def get_homework_report_page(
+        self,
+        student_id: str,
+        school_id: str,
+        start_school_year: str = "",
+        end_school_year: str = "",
+        cur_page: int = 1,
+        page_size: int = 20,
+        subject_code: str = "",
+        home_work_name: str = "",
+    ) -> list[dict[str, Any]]:
+        """One page of the 学情报告 → 作业报告 list (parent token)."""
+        params: dict[str, Any] = {
+            "studentId": student_id,
+            "schoolId": school_id,
+            "homeWorkName": home_work_name,
+            "curPage": cur_page,
+            "subjectCode": subject_code,
+            "pageSize": page_size,
+            "startSchoolYear": str(start_school_year or ""),
+            "endSchoolYear": str(end_school_year or ""),
+        }
+        payload = self._h5_request(
+            "GET",
+            PARENT_REPORT_BASE_URL + "/api-parentReport/migrate/homework/getHomeworkList",
+            params=params,
+            include_origin_key=True,
+        )
+        result = payload.get("result")
+        if not isinstance(result, list):
+            return []
+        return [row for row in result if isinstance(row, dict)]
+
+    def get_homework_report_info(
+        self, student_id: str, school_id: str, homework_id: str, student_token: str = ""
+    ) -> dict[str, Any]:
+        """Per-homework 作业报告 overview: mastery rate, submit time, knowledge points."""
+        if not homework_id:
+            return {}
+        payload = self._h5_request(
+            "GET",
+            GECE_BASE_URL + "/api-platform-report/api/platform/wow/getHomeworkReportInfo",
+            params={"studentId": student_id, "schoolId": school_id, "examId": homework_id},
+            token=student_token,
+        )
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def get_homework_report_detail(
+        self, student_id: str, school_id: str, homework_id: str, student_token: str = ""
+    ) -> dict[str, Any]:
+        """Per-homework 作业报告 detail: score, score rate and per-question results."""
+        if not homework_id:
+            return {}
+        payload = self._h5_request(
+            "GET",
+            GECE_BASE_URL + "/api-platform-report/api/platform/wow/getHomeworkReportDetail",
+            params={"studentId": student_id, "schoolId": school_id, "examId": homework_id},
+            token=student_token,
+        )
         result = payload.get("result")
         return result if isinstance(result, dict) else {}
 

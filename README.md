@@ -18,13 +18,15 @@ Windows 桌面小工具：登录你自己的智学网账号，查看、趋势分
 - **考试 / 作业列表**：与手机端「学情报告」（H5 `www.zhixue.com/zxbReport/*`）一致：先取 `POST /zxbReport/base/common/academicYear` 的学年列表，再按学年分页调用 `POST /zxbReport/report/getPageAllExamList`（`reportType=exam|homework`，`startSchoolYear/endSchoolYear` 为学年起止毫秒时间戳）；无数据的学年返回 `40210` 按空处理。该接口不可用时自动回退旧的 `POST /zhixuebao/report/getPageAllExamList`。
 - **考试**：按时间倒序列出全部考试，点开可看总分、各科得分 / 满分 / 得分率 / 排名。
 - **作业**：列出全部作业及得分、科目、类型、得分率；
-  - 同时会尝试 App 的作业 H5 接口（`mhw.zhixue.com` 的 `stuapp/getStudentHomeWorkList` 与 `hwreport/student/studentReport`），把 `hwId / classId / stuHwId` 等参数合并进作业条目，用于「作业学情报告」和逐题详情；该接口不可用时自动只用手机端主接口，不影响列表与得分；
+  - **作业报告（家长端学情报告 → 作业报告）**：优先调用家长端 H5 `parentapp/htmHwReport` 的接口——`getUserInfo` 取当前孩子与学校，`getHomeworkList`（`ali-bg.zhixue.com/api-parentReport/migrate/homework`）按学年分页拉取日常作业列表（如八年级物理晚练、命题作文专题等），`getSupportSubject` 补全科目名；与手机端「学情报告 → 作业报告」页一致。该列表为空或不可用时自动回退下面的旧接口；
+  - 同时会尝试旧版 App 的作业 H5 接口（`mhw.zhixue.com` 的 `stuapp/getStudentHomeWorkList` 与 `hwreport/student/studentReport`），把 `hwId / classId / stuHwId` 等参数合并进作业条目，用于旧版「作业学情报告」和逐题详情；该接口不可用时自动只用手机端主接口，不影响列表与得分；
   - 家长账号下的作业列表接口常返回 `40210`（未获取到考试数据），此时若作业 H5 列表正常应答但为 0 条，按「暂无作业」展示空列表，而不是报错。
 - **学情报告**（对齐智学网手机 App 的「学情报告」，数据全部来自手机端接口）：
   - 主报告：优先 `GET /zxbReport/report/exam/getReportMain?examId=<id>`（手机端学情报告 H5 的接口，返回 `paperList` 各科 `userScore/standardScore` 与 `totalScore` 总分；未发布 / 无权限时返回 200 空响应或 `40201`，按无数据处理并回退旧的 `POST /zhixuebao/report/getRecentAllExamInfo`）；`POST app.zhixue.com/study/newreport/paper/getScoreGap` 取各科班级平均分、最高分与分差；
   - 各科满分与得分率：`GET /zhixuebao/report/getPaperAnalysis` 逐题得分汇总得到（手机端列表接口不直接给单科满分），同时统计题目数与失分题数；
   - 单科「学科报告」：知识点掌握表（由逐题解析中的知识点汇总：题目占比 / 我的得分率）、逐题得分与我的答案 / 正确答案 / 解析、本科历次考试得分率走势；
-  - **作业学情报告**（手机端 `hwreport/student/studentReport` + `hwreport/question/getStuReportDetail`）：我的得分 / 得分率、班级平均分 / 最高分、提交时间、用时与班级平均用时、批改人，按题型分组的逐题对错色块（正确 / 半对 / 错误 / 未批，含「优」「评」角标），点「查看逐题详情」可看每题我的答案（含作答图片）、批改结果、得分与老师评语；作业不带 H5 参数时自动回退为考试式报告（各科成绩 + 逐题解析）。
+  - **作业报告**（`gece.zhixue.com/api-platform-report/api/platform/wow/getHomeworkReportInfo` + `getHomeworkReportDetail`）：先通过 `getStuTokenById` 用家长 token 换取当前孩子的报告 token，再展示掌握度 / 得分 / 得分率、提交时间、班级平均与最高掌握度、作业说明、知识点掌握度列表，按题型分组的逐题对错色块（正确 / 半对 / 错误 / 未批）；点「查看逐题详情」可看每题我的答案（含作答图片）、批改结果、得分、题目解析（含知识点、标准答案、解析）；
+  - **旧版作业学情报告**（手机端 `hwreport/student/studentReport` + `hwreport/question/getStuReportDetail`）：我的得分 / 得分率、班级平均分 / 最高分、提交时间、用时与班级平均用时、批改人，按题型分组的逐题对错色块（正确 / 半对 / 错误 / 未批，含「优」「评」角标），点「查看逐题详情」可看每题我的答案（含作答图片）、批改结果、得分与老师评语；作业不带 H5 参数时自动回退为考试式报告（各科成绩 + 逐题解析）。
 - **答题详情**：每科可进一步查看逐题得分（题号 / 得分 / 满分 / 得分率），由 `GET /zhixuebao/report/getPaperAnalysis` 逐题解析生成。
 - **成绩趋势**：选择总分或任意科目，查看得分率 / 原始分数随考试的变化，以及最高、最低、平均分。
 - **导出**：一键导出 Excel（`.xlsx`）或 CSV，文件保存在 `%APPDATA%\ZhixueScores\exports\`，可直接打开所在文件夹。

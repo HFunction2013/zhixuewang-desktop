@@ -46,6 +46,15 @@ def _json_maybe(value: Any) -> Any:
 
 def _format_ts(ts: Any) -> tuple[str, int]:
     """Return (human readable local date, millisecond timestamp)."""
+    if isinstance(ts, str):
+        text = ts.strip()
+        if text and not text.replace(".", "", 1).isdigit():
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y/%m/%d"):
+                try:
+                    dt = datetime.strptime(text, fmt)
+                    return dt.strftime("%Y-%m-%d %H:%M"), int(dt.timestamp() * 1000)
+                except ValueError:
+                    continue
     ms = _to_number(ts)
     if ms is None or ms <= 0:
         return "", 0
@@ -100,8 +109,13 @@ def normalize_report_item(item: dict[str, Any], kind: str) -> dict[str, Any]:
     subjects: list[dict[str, Any]] = detail["subjects"]
     total = detail["total"] or {}
 
-    exam_id = str(_first(item, "examId", "reportId", "hwId", "id", "paperId", default="") or "")
-    name = str(_first(item, "examName", "reportName", "hwTitle", "name", "title", default="") or "未命名")
+    exam_id = str(
+        _first(item, "examId", "reportId", "hwId", "homeworkId", "homeWorkId", "id", "paperId", default="") or ""
+    )
+    name = str(
+        _first(item, "examName", "reportName", "homeworkName", "homeWorkName", "hwTitle", "name", "title", default="")
+        or "未命名"
+    )
     ts_raw = _first(
         item,
         "examCreateDateTime",
@@ -111,9 +125,13 @@ def normalize_report_item(item: dict[str, Any], kind: str) -> dict[str, Any]:
         "publishTime",
         "beginTime",
         "examDate",
+        "generateTime",
+        "generateDateTime",
         default=None,
     )
     date_text, ts = _format_ts(ts_raw)
+    if date_text.endswith(" 00:00"):
+        date_text = date_text[:10]
 
     score = _to_number(_first(item, "score", "userScore", "myScore", "totalUserScore"))
     if score is None:
@@ -616,6 +634,170 @@ def normalize_homework_detail(detail: dict[str, Any]) -> dict[str, Any]:
         "isPubAnswerResult": bool(detail.get("isPubAnswerResult") and detail.get("showAnswerResult")),
         "topics": topics,
         "answerAttachments": detail.get("answerAttachList") if isinstance(detail.get("answerAttachList"), list) else [],
+        "warnings": [],
+    }
+
+
+def _parent_topic_result(student_score: Optional[float], standard_score: Optional[float]) -> tuple[int, str]:
+    """Map a raw score pair from the parent 作业报告 detail to the shared result codes."""
+    if student_score is None:
+        return 0, "未批"
+    if standard_score is not None and standard_score > 0:
+        if student_score >= standard_score:
+            return 2, HOMEWORK_RESULT_NAMES[2]
+        if student_score <= 0:
+            return 1, HOMEWORK_RESULT_NAMES[1]
+        return 3, HOMEWORK_RESULT_NAMES[3]
+    if student_score <= 0:
+        return 1, HOMEWORK_RESULT_NAMES[1]
+    return 2, HOMEWORK_RESULT_NAMES[2]
+
+
+def _parent_topics(detail: dict[str, Any]) -> list[dict[str, Any]]:
+    """Flatten ``userHomeworkTopicDetailList`` of the parent 作业报告 detail API."""
+    rows = detail.get("userHomeworkTopicDetailList") if isinstance(detail, dict) else None
+    if not isinstance(rows, list):
+        return []
+    topics: list[dict[str, Any]] = []
+    for index, raw in enumerate(rows):
+        if not isinstance(raw, dict):
+            continue
+        dto = raw.get("topicDTO") if isinstance(raw.get("topicDTO"), dict) else {}
+        student_score = _to_number(raw.get("studentScore"))
+        standard_score = _to_number(raw.get("standardScore"))
+        result_type, result_name = _parent_topic_result(student_score, standard_score)
+        images: list[str] = []
+        for attachment in raw.get("attachments") or []:
+            if isinstance(attachment, dict) and attachment.get("path"):
+                images.append(str(attachment["path"]))
+        topics.append(
+            {
+                "title": str(raw.get("topicNo") or index + 1),
+                "group": str(dto.get("categoryName") or ""),
+                "studentAnswer": str(raw.get("myAnswer") or ""),
+                "resultType": result_type,
+                "resultName": result_name,
+                "score": student_score,
+                "standardScore": standard_score,
+                "answerImages": images,
+                "comments": [],
+                "correctAnswer": str(dto.get("answer") or ""),
+                "answerHtml": str(dto.get("answer") or ""),
+                "analysisHtml": str(dto.get("topicAnalysis") or ""),
+                "knowledge": list(dto.get("knowledgeNameList") or []),
+            }
+        )
+    topics.sort(key=lambda t: _to_number(t.get("title")) or 0)
+    return topics
+
+
+def normalize_parent_homework_report(
+    info: dict[str, Any],
+    detail: dict[str, Any],
+    item: Optional[dict[str, Any]] = None,
+    student_name: str = "",
+) -> dict[str, Any]:
+    """Normalize the parent H5 作业报告 (overview + detail) for the study-report view."""
+    info = info if isinstance(info, dict) else {}
+    detail = detail if isinstance(detail, dict) else {}
+    item = item if isinstance(item, dict) else {}
+    topics = _parent_topics(detail)
+
+    my_rate = _to_number(_first(info, "myMasterRate", "masterRate", "scoreRate"))
+    score = _to_number(detail.get("score"))
+    score_rate = _to_number(detail.get("scoreRate"))
+    if my_rate is None:
+        my_rate = score_rate
+    standard_total = _sum_known([t.get("standardScore") for t in topics])
+    if my_rate is None:
+        my_rate = _rate(score, standard_total)
+
+    knowledge_points: list[dict[str, Any]] = []
+    for kp in info.get("knowledgePointDetailList") or []:
+        if not isinstance(kp, dict):
+            continue
+        name = str(kp.get("knowledgePointName") or "").strip()
+        if not name:
+            continue
+        knowledge_points.append(
+            {
+                "name": name,
+                "rate": _to_number(kp.get("knowledgePointMasterRate")),
+            }
+        )
+
+    groups: list[dict[str, Any]] = []
+    by_group: dict[str, dict[str, Any]] = {}
+    for topic in topics:
+        name = topic.get("group") or "题目"
+        group = by_group.get(name)
+        if group is None:
+            group = {"categoryName": name, "questions": []}
+            by_group[name] = group
+            groups.append(group)
+        group["questions"].append(
+            {
+                "title": topic.get("title"),
+                "resultType": topic.get("resultType"),
+                "resultName": topic.get("resultName"),
+                "good": topic.get("resultType") == 2,
+                "hasComment": bool(topic.get("comments")),
+                "score": topic.get("score"),
+                "standardScore": topic.get("standardScore"),
+            }
+        )
+
+    title = str(_first(info, "title", "homeworkName", default="") or item.get("name") or "作业报告")
+    subject = str(_first(info, "subjectName", default="") or item.get("subject") or "")
+    return {
+        "examId": str(item.get("id") or detail.get("hwId") or ""),
+        "reportType": "homework",
+        "source": "parent_report",
+        "title": title,
+        "hwTitle": title,
+        "examName": title,
+        "studentName": student_name or str(item.get("studentName") or ""),
+        "subject": subject,
+        "typeName": str(item.get("typeName") or "作业"),
+        "date": str(item.get("date") or ""),
+        "total": {
+            "title": "得分",
+            "score": score,
+            "standardScore": standard_total,
+            "rate": my_rate,
+        },
+        "masteryRate": my_rate,
+        "stats": {
+            "submittedTime": str(info.get("submitTime") or ""),
+            "masteryRate": my_rate,
+            "avgMasterRate": _to_number(info.get("avgMasterRate")),
+            "maxMasterRate": _to_number(info.get("maxMasterRate")),
+        },
+        "description": str(info.get("description") or ""),
+        "knowledgePoints": knowledge_points,
+        "groups": groups,
+        "questionCount": len(topics),
+        "correctCount": sum(1 for t in topics if t.get("resultType") == 2),
+        "halfCount": sum(1 for t in topics if t.get("resultType") == 3),
+        "wrongCount": sum(1 for t in topics if t.get("resultType") == 1),
+        "ungradedCount": sum(1 for t in topics if t.get("resultType") not in (1, 2, 3)),
+        "isPubAnswerResult": bool(topics),
+        "warnings": [],
+    }
+
+
+def normalize_parent_homework_detail(
+    detail: dict[str, Any], info: Optional[dict[str, Any]] = None
+) -> dict[str, Any]:
+    """Normalize the parent H5 作业报告 detail for the per-question modal."""
+    info = info if isinstance(info, dict) else {}
+    detail = detail if isinstance(detail, dict) else {}
+    return {
+        "title": str(_first(info, "title", default="") or ""),
+        "description": str(info.get("description") or ""),
+        "isPubAnswerResult": bool(detail.get("userHomeworkTopicDetailList")),
+        "topics": _parent_topics(detail),
+        "answerAttachments": detail.get("answerSheetImageList") if isinstance(detail.get("answerSheetImageList"), list) else [],
         "warnings": [],
     }
 
@@ -1184,6 +1366,116 @@ class ZhixueService:
                         return row
         return None
 
+    def _parent_report_context(self, client: ZhixueClient) -> Optional[dict[str, str]]:
+        """Current child + school + report student token used by the parent 作业报告 H5."""
+        getter = getattr(client, "get_report_user_info", None)
+        if not callable(getter):
+            return None
+        info = getter() or {}
+        children = info.get("childrenDTOS") if isinstance(info.get("childrenDTOS"), list) else []
+        current = next((c for c in children if isinstance(c, dict) and c.get("currentChild")), None) or {}
+        student_id = str(current.get("userId") or self._student_id(client) or info.get("userId") or "")
+        school_id = str(info.get("schoolId") or "")
+        student_name = str(current.get("userName") or "")
+        student_token = ""
+        token_getter = getattr(client, "get_report_student_token", None)
+        if student_id and callable(token_getter):
+            student_token = str(token_getter(student_id) or "")
+        return {
+            "studentId": student_id,
+            "schoolId": school_id,
+            "studentName": student_name,
+            "studentToken": student_token,
+        }
+
+    def _parent_homework_rows(self, client: ZhixueClient) -> Optional[list[dict[str, Any]]]:
+        """Homeworks from the parent H5 学情报告 → 作业报告 API (``migrate/homework``)."""
+        marker = getattr(client, "get_report_user_info", None)
+        if not callable(marker):
+            return None
+        pkg_getter = getattr(client, "get_parent_report_pkg", None)
+        if callable(pkg_getter):
+            try:
+                pkg = pkg_getter() or {}
+            except AuthError:
+                raise
+            except ZhixueError as exc:
+                self.log.info("parent report package unavailable: %s", exc)
+                pkg = {}
+            if pkg and pkg.get("homeWorkPkgFlag") is False:
+                return []
+        page_getter = getattr(client, "get_homework_report_page", None)
+        if not callable(page_getter):
+            return None
+        ctx = self._parent_report_context(client)
+        if not ctx or not ctx.get("studentId") or not ctx.get("schoolId"):
+            return []
+        subject_map: dict[str, str] = {}
+        subject_getter = getattr(client, "get_homework_report_subjects", None)
+        if ctx.get("studentToken") and callable(subject_getter):
+            try:
+                for subject in subject_getter(ctx["studentId"], ctx["schoolId"], ctx["studentToken"]) or []:
+                    if isinstance(subject, dict) and subject.get("code"):
+                        subject_map[str(subject["code"])] = str(subject.get("name") or "")
+            except AuthError:
+                raise
+            except ZhixueError as exc:
+                self.log.info("parent homework subjects unavailable: %s", exc)
+        years: list[dict[str, Any]] = []
+        try:
+            years = client.get_zxb_academic_years() or []
+        except AuthError:
+            raise
+        except ZhixueError as exc:
+            self.log.info("parent homework academic years unavailable: %s", exc)
+        ranges: list[tuple[str, str]] = []
+        for year in years:
+            begin = str(year.get("beginTime") or "")
+            end = str(year.get("endTime") or "")
+            if begin and end:
+                ranges.append((begin, end))
+        if not ranges:
+            ranges = [("", "")]
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for begin, end in ranges:
+            for page in range(1, 51):
+                try:
+                    page_rows = page_getter(
+                        ctx["studentId"],
+                        ctx["schoolId"],
+                        begin,
+                        end,
+                        cur_page=page,
+                        page_size=20,
+                    )
+                except AuthError:
+                    raise
+                except ZhixueError as exc:
+                    self.log.warning("parent homework list page %s failed: %s", page, exc)
+                    break
+                if not isinstance(page_rows, list) or not page_rows:
+                    break
+                fresh = 0
+                for row in page_rows:
+                    if not isinstance(row, dict):
+                        continue
+                    hid = str(row.get("homeworkId") or row.get("homeWorkId") or row.get("id") or "")
+                    if not hid or hid in seen:
+                        continue
+                    seen.add(hid)
+                    row = dict(row)
+                    row["homeworkId"] = hid
+                    subject_name = str(row.get("subjectName") or subject_map.get(str(row.get("subjectCode") or "")) or "")
+                    if subject_name:
+                        row["subjectName"] = subject_name
+                    row.setdefault("typeName", "作业")
+                    rows.append(row)
+                    fresh += 1
+                if len(page_rows) < 20 or fresh == 0:
+                    break
+        return rows
+
     def _build_list(self, kind: str) -> dict[str, Any]:
         client = self._require_client()
         report_type = "exam" if kind == "exam" else "homework"
@@ -1191,30 +1483,47 @@ class ZhixueService:
         last_error: Optional[ZhixueError] = None
         self._ensure_current_child(client)
         raw_rows: list[dict[str, Any]] = []
-        zxb_list = getattr(client, "get_zxb_all_reports", None)
-        zxb_ok = False
-        if callable(zxb_list):
-            try:
-                zxb_rows = zxb_list(report_type)
-                raw_rows = [row for row in (zxb_rows or []) if isinstance(row, dict)]
-                zxb_ok = True
-            except AuthError:
-                raise
-            except ZhixueError as exc:
-                self.log.warning("zxbReport %s list failed: %s", report_type, exc)
-                last_error = exc
-        if not zxb_ok:
-            try:
-                raw_rows = client.get_all_reports(report_type, children_id=self._children_id(client))
-                last_error = None
-            except AuthError:
-                raise
-            except ZhixueError as exc:
-                self.log.warning("mobile %s list failed: %s", report_type, exc)
-                last_error = exc
-                raw_rows = []
-
         if kind == "homework":
+            # 学情报告 → 作业报告 (parent H5).  Prefer it whenever it has rows; empty / error
+            # falls back to the legacy zxbReport / mhw sources so existing data is not lost.
+            parent_rows: Optional[list[dict[str, Any]]] = None
+            try:
+                parent_rows = self._parent_homework_rows(client)
+            except AuthError:
+                raise
+            except ZhixueError as exc:
+                self.log.warning("parent homework report list failed: %s", exc)
+                parent_rows = None
+            if parent_rows:
+                raw_rows = parent_rows
+                source = "parent_report"
+            elif parent_rows is None:
+                self.log.info("parent homework report API not available, falling back")
+        zxb_ok = False
+        if source != "parent_report":
+            zxb_list = getattr(client, "get_zxb_all_reports", None)
+            if callable(zxb_list):
+                try:
+                    zxb_rows = zxb_list(report_type)
+                    raw_rows = [row for row in (zxb_rows or []) if isinstance(row, dict)]
+                    zxb_ok = True
+                except AuthError:
+                    raise
+                except ZhixueError as exc:
+                    self.log.warning("zxbReport %s list failed: %s", report_type, exc)
+                    last_error = exc
+            if not zxb_ok:
+                try:
+                    raw_rows = client.get_all_reports(report_type, children_id=self._children_id(client))
+                    last_error = None
+                except AuthError:
+                    raise
+                except ZhixueError as exc:
+                    self.log.warning("mobile %s list failed: %s", report_type, exc)
+                    last_error = exc
+                    raw_rows = []
+
+        if kind == "homework" and source != "parent_report":
             # The app's homework H5 APIs carry the ids (hwId/classId/stuHwId) needed for the
             # homework 学情报告; merge them in as an enrichment, never as a hard dependency.
             mhw_rows: Optional[list[dict[str, Any]]] = None
@@ -1244,15 +1553,20 @@ class ZhixueService:
         items = list(dedup.values())
 
         if kind == "homework":
+            if source == "parent_report":
+                for it in items:
+                    it["source"] = "parent_report"
             # Keep the H5 parameters on the item so the homework report keeps working after a
             # restart (when only the cached list is available).
-            for it in items:
+            for it in items if source != "parent_report" else []:
                 row = self._find_hw_raw(it["id"], it)
                 if isinstance(row, dict) and row.get("hwId") and (row.get("classId") or row.get("stuHwId")):
                     it["hwParams"] = self._hw_params_of_row(row)
 
         def load(item: dict[str, Any]) -> dict[str, Any]:
             try:
+                if source == "parent_report":
+                    return item
                 if source == "mobile_hw":
                     self._load_mobile_homework_summary(client, item)
                     return item
@@ -1418,6 +1732,51 @@ class ZhixueService:
         return result
 
     # ------------------------------------------------------------------ study report (学情报告)
+    @staticmethod
+    def _is_parent_homework(item: Optional[dict[str, Any]]) -> bool:
+        if not isinstance(item, dict):
+            return False
+        if item.get("source") == "parent_report":
+            return True
+        raw = item.get("raw") if isinstance(item.get("raw"), dict) else {}
+        return bool(raw.get("homeworkId") and not raw.get("hwId"))
+
+    def _build_parent_homework_report(self, client: ZhixueClient, hw_id: str) -> Optional[dict[str, Any]]:
+        """作业报告 from the parent H5 API (getHomeworkReportInfo + getHomeworkReportDetail)."""
+        item = self._find_homework_item(hw_id)
+        if item is None:
+            try:
+                self.get_homeworks()
+            except ZhixueError:
+                pass
+            item = self._find_homework_item(hw_id)
+        if not self._is_parent_homework(item):
+            return None
+        info_getter = getattr(client, "get_homework_report_info", None)
+        detail_getter = getattr(client, "get_homework_report_detail", None)
+        if not callable(info_getter) or not callable(detail_getter):
+            return None
+        ctx = self._parent_report_context(client)
+        if not ctx or not ctx.get("studentId") or not ctx.get("schoolId"):
+            return None
+        try:
+            info = info_getter(ctx["studentId"], ctx["schoolId"], hw_id, ctx["studentToken"]) or {}
+            detail: dict[str, Any] = {}
+            try:
+                detail = detail_getter(ctx["studentId"], ctx["schoolId"], hw_id, ctx["studentToken"]) or {}
+            except AuthError:
+                raise
+            except ZhixueError as exc:
+                self.log.info("parent homework detail unavailable for %s: %s", hw_id, exc)
+        except AuthError:
+            raise
+        except ZhixueError as exc:
+            self.log.warning("parent homework report unavailable for %s: %s", hw_id, exc)
+            return None
+        if not info and not detail:
+            return None
+        return normalize_parent_homework_report(info, detail, item or {}, ctx.get("studentName") or "")
+
     def _build_mobile_homework_report(self, client: ZhixueClient, hw_id: str) -> Optional[dict[str, Any]]:
         """作业学情报告 from the app's homework H5 API.  ``None`` when unavailable."""
         item = self._find_homework_item(hw_id)
@@ -1447,13 +1806,43 @@ class ZhixueService:
         return report
 
     def get_homework_detail(self, hw_id: str, force: bool = False) -> dict[str, Any]:
-        """作业逐题详情 from the app's homework H5 API (``hwreport/question/getStuReportDetail``)."""
+        """作业逐题详情（优先家长端作业报告，回退旧作业 H5 ``getStuReportDetail``）。"""
         key = f"homework-detail:{hw_id}"
         with self._lock:
             if not force and key in self._study_papers:
                 return self._study_papers[key]
         item = self._find_homework_item(hw_id)
+        if item is None:
+            try:
+                self.get_homeworks()
+            except ZhixueError:
+                pass
+            item = self._find_homework_item(hw_id)
         client = self._require_client()
+        if self._is_parent_homework(item):
+            detail_getter = getattr(client, "get_homework_report_detail", None)
+            info_getter = getattr(client, "get_homework_report_info", None)
+            if not callable(detail_getter):
+                raise ZhixueError("当前版本暂不支持该作业的逐题详情")
+            ctx = self._parent_report_context(client)
+            if not ctx or not ctx.get("studentId") or not ctx.get("schoolId"):
+                raise ZhixueError("无法获取孩子学校信息，请切换孩子后重试")
+            detail = detail_getter(ctx["studentId"], ctx["schoolId"], hw_id, ctx.get("studentToken") or "") or {}
+            info: dict[str, Any] = {}
+            if callable(info_getter):
+                try:
+                    info = info_getter(ctx["studentId"], ctx["schoolId"], hw_id, ctx.get("studentToken") or "") or {}
+                except AuthError:
+                    raise
+                except ZhixueError as exc:
+                    self.log.info("parent homework info unavailable for %s: %s", hw_id, exc)
+            result = normalize_parent_homework_detail(detail, info)
+            result["hwId"] = hw_id
+            if not result.get("title") and item is not None:
+                result["title"] = item.get("name") or ""
+            with self._lock:
+                self._study_papers[key] = result
+            return result
         raw = self._find_hw_raw(hw_id, item)
         if not isinstance(raw, dict):
             raise ZhixueError("该作业暂无逐题详情（报告尚未发布或该作业类型不支持）")
@@ -1479,13 +1868,18 @@ class ZhixueService:
             if not force and key in self._study_reports:
                 return self._study_reports[key]
         client = self._require_client()
-        children_id = self._children_id(client)
         if report_type == "homework":
+            parent_report = self._build_parent_homework_report(client, exam_id)
+            if parent_report is not None:
+                with self._lock:
+                    self._study_reports[key] = parent_report
+                return parent_report
             mobile_report = self._build_mobile_homework_report(client, exam_id)
             if mobile_report is not None:
                 with self._lock:
                     self._study_reports[key] = mobile_report
                 return mobile_report
+        children_id = self._children_id(client)
         detail = self._fetch_detail(client, exam_id)
         norm = normalize_report_detail(detail)
         total = norm.get("total") or {}

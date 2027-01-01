@@ -712,8 +712,26 @@ function openExamDrawer(exam) {
 
 function openHomeworkDrawer(hw) {
   const subjects = hw.subjects || [];
+  const isParentReport = hw.source === 'parent_report';
   let html = '';
   if (hw.error) html += `<div class="warn-box">部分数据获取失败：${esc(hw.error)}</div>`;
+  if (isParentReport && hw.score == null && !subjects.length) {
+    html += `
+      <div class="detail-hero">
+        <div class="detail-metric"><div class="label">报告类型</div><div class="value" style="font-size:20px">作业报告</div></div>
+        <div class="detail-metric"><div class="label">科目</div><div class="value" style="font-size:20px">${esc(hw.subject || '—')}</div></div>
+      </div>`;
+    const meta = [];
+    if (hw.typeName) meta.push('类型：' + hw.typeName);
+    if (hw.date) meta.push('日期：' + hw.date);
+    if (meta.length) html += `<div class="cell-sub">${esc(meta.join('　'))}</div>`;
+    html += '<div class="section-title">作业报告</div>';
+    html += '<div class="info-box">该作业来自手机端「学情报告 → 作业报告」，点击下方按钮查看掌握度、知识点与逐题详情</div>';
+    html += '<div class="drawer-actions"><button class="btn primary" data-open-study="1">查看作业报告 →</button></div>';
+    state.drawerOwner = hw;
+    openDrawer(hw.name, hw.date || '', html);
+    return;
+  }
   html += `
     <div class="detail-hero">
       <div class="detail-metric"><div class="label">得分</div><div class="value">${fmtNum(hw.score)}<small> / ${fmtNum(hw.standardScore)}</small></div></div>
@@ -736,7 +754,7 @@ function openHomeworkDrawer(hw) {
   } else {
     html += '<div class="info-box">该作业没有更细的科目明细</div>';
   }
-  html += '<div class="drawer-actions"><button class="btn primary" data-open-study="1">查看学情报告 →</button></div>';
+  html += `<div class="drawer-actions"><button class="btn primary" data-open-study="1">查看${isParentReport ? '作业报告' : '学情报告'} →</button></div>`;
   state.drawerOwner = hw;
   openDrawer(hw.name, hw.date || '', html);
 }
@@ -1044,24 +1062,32 @@ function renderHomeworkStudy(report) {
   const stats = report.stats || {};
   const groups = report.groups || [];
   $('#studyHint').textContent = [report.subject, report.typeName].filter(Boolean).join(' · ');
+  const hasScore = total.score !== null && total.score !== undefined;
+  const masteryRate = report.masteryRate !== null && report.masteryRate !== undefined ? report.masteryRate : total.rate;
 
   let html = `
     <div class="study-hero">
       <div>
-        <div class="study-hero-kicker">${esc(report.title || '作业学情报告')}</div>
+        <div class="study-hero-kicker">${esc(report.title || '作业报告')}</div>
         <div class="study-hero-title">${esc(report.hwTitle || report.examName || '')}</div>
-        <div class="study-hero-sub">作业学情报告${report.studentName ? ' · ' + esc(report.studentName) : ''}${report.date ? ' · ' + esc(report.date) : ''}</div>
+        <div class="study-hero-sub">作业报告${report.studentName ? ' · ' + esc(report.studentName) : ''}${report.date ? ' · ' + esc(report.date) : ''}</div>
       </div>
       <div class="study-hero-score">
-        <div class="study-total">${fmtNum(total.score)}<small> / ${fmtNum(total.standardScore)}</small></div>
-        <div class="study-rate">得分率 ${fmtRate(total.rate)}</div>
+        ${hasScore
+          ? `<div class="study-total">${fmtNum(total.score)}<small> / ${fmtNum(total.standardScore)}</small></div>
+             <div class="study-rate">得分率 ${fmtRate(total.rate)}</div>`
+          : `<div class="study-total">${fmtRate(masteryRate)}</div>
+             <div class="study-rate">掌握度</div>`}
       </div>
     </div>`;
 
   const cards = [];
+  if (hasScore && masteryRate !== null && masteryRate !== undefined) cards.push(['掌握度', fmtRate(masteryRate)]);
   if (stats.avgScore !== null && stats.avgScore !== undefined) cards.push(['班级平均分', fmtNum(stats.avgScore)]);
   if (stats.maxScore !== null && stats.maxScore !== undefined) cards.push(['班级最高分', fmtNum(stats.maxScore)]);
   if (stats.submittedTime) cards.push(['提交时间', stats.submittedTime]);
+  if (stats.avgMasterRate !== null && stats.avgMasterRate !== undefined) cards.push(['班级平均掌握度', fmtRate(stats.avgMasterRate)]);
+  if (stats.maxMasterRate !== null && stats.maxMasterRate !== undefined) cards.push(['班级最高掌握度', fmtRate(stats.maxMasterRate)]);
   if (stats.costTime !== null && stats.costTime !== undefined) cards.push(['我的用时', fmtDuration(stats.costTime)]);
   if (stats.avgTime !== null && stats.avgTime !== undefined) cards.push(['班级平均用时', fmtDuration(stats.avgTime)]);
   if (stats.timeLimitMinutes) cards.push(['限时', stats.timeLimitMinutes + ' 分钟']);
@@ -1069,6 +1095,20 @@ function renderHomeworkStudy(report) {
   if (cards.length) {
     html += '<div class="stat-grid hw-stat-grid">' + cards.map(([k, v]) => `
       <div class="stat-card"><div class="stat-label">${esc(k)}</div><div class="stat-value hw-stat-value">${esc(v)}</div></div>`).join('') + '</div>';
+  }
+  if (report.description) html += `<div class="study-tips">${esc(report.description)}</div>`;
+
+  const knowledgePoints = report.knowledgePoints || [];
+  if (knowledgePoints.length) {
+    html += `
+      <div class="card">
+        <div class="card-head"><h3>知识点掌握度</h3><span class="card-note">共 ${knowledgePoints.length} 个知识点</span></div>
+        ${knowledgePoints.map((kp) => `
+          <div class="subj-row">
+            <div class="subj-name" style="width:auto;flex:0 0 44%" title="${esc(kp.name)}">${esc(kp.name)}</div>
+            ${rateCell(kp.rate)}
+          </div>`).join('')}
+      </div>`;
   }
 
   const counts = report.questionCount
