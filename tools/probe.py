@@ -48,6 +48,8 @@ def main() -> int:
     parser.add_argument("--password", help="password (or set ZHIXUE_PASSWORD)")
     parser.add_argument("--out", default="probe_out")
     parser.add_argument("--skip-homework-h5", action="store_true", help="skip mhw.zhixue.com probes")
+    parser.add_argument("--captcha-id", default="", help="captchaId (skip fetching a new captcha)")
+    parser.add_argument("--captcha-code", default="", help="captcha characters (skip the prompt)")
     args = parser.parse_args()
 
     username = args.username or os.environ.get("ZHIXUE_USERNAME")
@@ -58,7 +60,39 @@ def main() -> int:
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     client = ZhixueClient()
-    login_info, err = safe(client.login, username, password)
+    # The passport login needs a picture captcha: fetch one, save it next to the probe output
+    # and ask for its characters (or pass --captcha-code together with --captcha-id).
+    captcha_id = args.captcha_id
+    captcha_code = args.captcha_code
+    if not captcha_id or not captcha_code:
+        try:
+            captcha = client.get_login_captcha()
+        except Exception as exc:  # noqa: BLE001
+            print("captcha fetch failed:", exc)
+            return 1
+        captcha_id = captcha["captchaId"]
+        image = captcha.get("image") or ""
+        header, _, b64 = image.partition(",")
+        ext = ".png" if "png" in header else ".jpg"
+        captcha_path = out_dir / f"captcha{ext}"
+        import base64
+
+        captcha_path.write_bytes(base64.b64decode(b64))
+        print(f"captcha image saved to {captcha_path} (captchaId={captcha_id})")
+        if not captcha_code:
+            try:
+                captcha_code = input("enter the captcha characters: ").strip()
+            except EOFError:
+                print("no captcha code provided")
+                return 1
+    data = None
+    err = None
+    try:
+        data = client.login(username, password, captcha_id, captcha_code)
+    except Exception as exc:  # noqa: BLE001
+        traceback.print_exc()
+        err = exc
+    login_info = data
     if err is not None or not isinstance(login_info, dict):
         print("login failed:", err)
         return 1

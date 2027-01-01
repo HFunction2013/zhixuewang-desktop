@@ -6,14 +6,18 @@ Windows 桌面小工具：登录你自己的智学网账号，查看、趋势分
 
 ## 功能
 
-- **登录**：账号密码登录，**与手机 App 使用同一套协议**——不打开浏览器、不需要扫码、不需要粘贴 Cookie。
-  - 密码在本机用客户端同款算法（RC4，密钥 `iflytek_pass_edp`，与 App 的 `jniEncryptPwd` 一致）加密后，直接提交到手机端登录接口 `POST https://www.zhixue.com/container/app/login?`；
-  - 登录成功后用返回的 `token` 鉴权（请求头 `sucUserToken` + `userId` 加密头 + `token` 参数，以及 App 的 `authbizcode / authguid / authtimestamp / authtoken` 签名头与设备头）；
-  - 账号密码错误等失败情况会按接口返回的 `errorCode` 给出中文提示（如 `1002` →「账号或密码错误」）；该手机端登录接口本身没有图形验证码 / 滑块环节，连续输错也只会返回 `1002`。
+- **登录**：账号密码 + 图形验证码登录，**与手机 App 内的讯飞通行证 SDK 使用同一套登录协议**——不打开浏览器、不需要扫码、不需要粘贴 Cookie。
+  - 先点登录卡片里的「获取验证码」（或直接点「登录」），从讯飞通行证 `POST https://open.changyan.com/sso/v1/api`（`method=sso.account.login.captcha`）取一张 4 位图形验证码（`captchaType=pic`，点击图片可换一张）；
+  - 再点「登录」提交：密码在本机按 App 内 OAuth SDK 的做法做 RSA/ECB/PKCS1Padding 加密（明文反转后加密，公钥模数与指数取自反编译的 App，`com.iflytek.oauth.commonlogin.c.a`）后调用 `method=sso.login.account.v2`（带 `captchaType=pic`、`captchaId`、`captchaCode`），拿到通行证凭据 `tgt`；
+  - 随后 `method=sso.extend.tgt` 换一张发给智学网容器的票据 `at`（`deviceId` 与登录时保持一致），再 POST `https://www.zhixue.com/container/app/login/casLogin`（`at` + `userId`）换取智学网的 `token`；
+  - 登录成功后用 `token` 鉴权（请求头 `sucUserToken` + `userId` 加密头 + `token` 参数，以及 App 的 `authbizcode / authguid / authtimestamp / authtoken` 签名头与设备头）；
+  - 失败情况按通行证返回的 `code` 给出中文提示：`mismatched.argument.captcha` →「图形验证码错误或已过期」（验证码一次性，失败后界面会自动换一张新图）、`error.credentials.bad / user.not.exist` →「账号或密码错误」、`error.credentials.user.forbidden` →「账号已被限制登录」、`error.credentials.bad.multi` →「密码错误次数过多」、`password.is.weak` →「密码强度不足」；
+  - 说明：App 旧的 `/container/app/login?` 密码直连接口现已失效（对真实账号恒返回 `1002`），所以改用上面这条 App 真正在用的通行证登录链路；全流程只发手机端接口请求，不使用任何网页端 Cookie / XToken。
 - **总览**：考了几次、最近一次考试 / 作业得分、平均得分率、总分走势、最近一次考试各科得分率。
 - **考试**：按时间倒序列出全部考试，点开可看总分、各科得分 / 满分 / 得分率 / 排名。
 - **作业**：列出全部作业及得分、科目、类型、得分率——数据来自手机端 `POST /zhixuebao/report/getPageAllExamList`（`reportType=homework`）；
-  - 同时会尝试 App 的作业 H5 接口（`mhw.zhixue.com` 的 `stuapp/getStudentHomeWorkList` 与 `hwreport/student/studentReport`），把 `hwId / classId / stuHwId` 等参数合并进作业条目，用于「作业学情报告」和逐题详情；该接口不可用时自动只用手机端主接口，不影响列表与得分。
+  - 同时会尝试 App 的作业 H5 接口（`mhw.zhixue.com` 的 `stuapp/getStudentHomeWorkList` 与 `hwreport/student/studentReport`），把 `hwId / classId / stuHwId` 等参数合并进作业条目，用于「作业学情报告」和逐题详情；该接口不可用时自动只用手机端主接口，不影响列表与得分；
+  - 家长账号下的作业列表接口常返回 `40210`（未获取到考试数据），此时若作业 H5 列表正常应答但为 0 条，按「暂无作业」展示空列表，而不是报错。
 - **学情报告**（对齐智学网手机 App 的「学情报告」，数据全部来自手机端接口）：
   - 主报告：`POST /zhixuebao/report/getRecentAllExamInfo` 取总分 / 满分 / 得分率与各科成绩；`POST app.zhixue.com/study/newreport/paper/getScoreGap` 取各科班级平均分、最高分与分差；
   - 各科满分与得分率：`GET /zhixuebao/report/getPaperAnalysis` 逐题得分汇总得到（手机端列表接口不直接给单科满分），同时统计题目数与失分题数；
@@ -43,7 +47,7 @@ Windows 桌面小工具：登录你自己的智学网账号，查看、趋势分
 
 到 [Releases](../../releases) 下载最新的 `ZhixueScores.exe`，双击运行即可（Windows 10 / 11 64 位）。
 
-- 首次启动会显示登录页。
+- 首次启动会显示登录页：填账号密码 → 点「登录」（或「获取验证码」）拉取图形验证码 → 输入图片里的 4 位字符后再点「登录」。
 - 软件界面使用系统自带的 WebView2 渲染；如果系统缺少 WebView2 运行时，会自动改用默认浏览器打开界面（功能相同）。
 - 若 SmartScreen 提示“未知发布者”，点击“更多信息 → 仍要运行”（未购买代码签名证书的个人项目常见提示）。
 
@@ -85,7 +89,7 @@ pyinstaller --noconfirm --clean packaging/zhixue-scores.spec
 
 ```
 src/zhixue_scores/
-  api_client.py      # 智学网手机端协议客户端（RC4 密码登录、token/签名/设备请求头、报告/解析/学情与作业 H5 接口）
+  api_client.py      # 智学网手机端协议客户端（讯飞通行证 SSO + 图形验证码登录、token/签名/设备请求头、报告/解析/学情与作业 H5 接口）
   service.py         # 登录态管理、考试/作业/答题详情聚合、学情报告（各科对比/知识点/逐题答案/走势）、本地缓存
   exporter.py        # Excel / CSV 导出
   server.py          # 127.0.0.1 本地 JSON API 与静态页面
@@ -108,6 +112,8 @@ python -m pytest -q
 ```bash
 python tools/probe.py --username 13xxxxxxxxx --out probe_out    # 密码可写在 ZHIXUE_PASSWORD 环境变量里
 ```
+
+`probe.py` 会先把图形验证码存成 `probe_out/captcha.jpg` 并在终端提示输入图片里的字符（也可以用 `--captcha-id` / `--captcha-code` 直接传入）。
 
 会依次抓取：登录结果（token 打码）、`getUserInfo`、最近考试、考试/作业列表、考试报告、单科逐题解析、班级对比（`getScoreGap` / `getReportCard`）、失分题 / 分数分布、试卷 H5 入口，以及作业 H5 列表与作业学情报告。
 

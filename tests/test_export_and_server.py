@@ -112,3 +112,50 @@ def test_server_exam_trends_and_export(running_server):
     assert csv_result["ok"] is True
     with open(csv_result["data"]["path"], "rb") as fh:
         assert "数学作业 3" in fh.read().decode("utf-8-sig")
+
+def test_server_login_captcha_and_password_flow(running_server, monkeypatch):
+    import urllib.error
+
+    import zhixue_scores.service as service_mod
+    from test_service import StubClient
+
+    service, base = running_server
+    StubClient.created = []
+    monkeypatch.setattr(service_mod, "ZhixueClient", StubClient)
+    service.logout()
+
+    captcha = get_json(
+        base + "/api/login/captcha", method="POST", payload={"username": "13800000000", "password": "secret"}
+    )
+    assert captcha["ok"] is True
+    assert captcha["data"]["captchaId"] == "cid-1"
+    assert captcha["data"]["image"].startswith("data:image/jpeg;base64,")
+
+    try:
+        get_json(base + "/api/login/password", method="POST", payload={"username": "13800000000", "password": "secret"})
+        raise AssertionError("expected 502")
+    except urllib.error.HTTPError as exc:
+        body = json.loads(exc.read().decode("utf-8"))
+        assert exc.code == 502 and "图形验证码" in body["error"]
+
+    try:
+        get_json(
+            base + "/api/login/password",
+            method="POST",
+            payload={"username": "13800000000", "password": "secret", "captchaId": "cid-1", "captchaCode": "zzzz"},
+        )
+        raise AssertionError("expected 502")
+    except urllib.error.HTTPError as exc:
+        body = json.loads(exc.read().decode("utf-8"))
+        assert exc.code == 502 and "图形验证码错误" in body["error"]
+    assert service.status()["loggedIn"] is False
+
+    ok = get_json(
+        base + "/api/login/password",
+        method="POST",
+        payload={"username": "13800000000", "password": "secret", "captchaId": "cid-1", "captchaCode": "ab12"},
+    )
+    assert ok["ok"] is True and ok["data"]["user"]["name"] == "小明"
+    assert service.status()["loggedIn"] is True
+    html = urllib.request.urlopen(base + "/", timeout=10).read().decode("utf-8")
+    assert 'id="loginCaptchaImg"' in html and 'id="loginCaptcha"' in html

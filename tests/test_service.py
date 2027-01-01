@@ -467,9 +467,16 @@ class StubClient:
         self.logoff_called = False
         StubClient.created.append(self)
 
-    def login(self, login_name, password, **kwargs):
+    def get_login_captcha(self):
+        return {"captchaId": "cid-1", "captchaType": "pic", "image": "data:image/jpeg;base64,AAAA"}
+
+    def login(self, login_name, password, captcha_id="", captcha_code="", **kwargs):
+        if not captcha_id or not captcha_code:
+            raise ZhixueError("请填写图形验证码")
+        if captcha_code != "ab12":
+            raise ZhixueError("图形验证码错误或已过期，请重新输入（mismatched.argument.captcha）")
         if password != "secret":
-            raise ZhixueError("账号或密码错误（code=1002）", code=1002)
+            raise ZhixueError("账号或密码错误", code="error.credentials.bad")
         self.token = "tok-login"
         self.user_id = "parent-1"
         return {
@@ -508,7 +515,7 @@ def test_login_password_builds_parent_profile_and_session(tmp_path, monkeypatch)
     StubClient.created = []
     monkeypatch.setattr(service_mod, "ZhixueClient", StubClient)
     service = ZhixueService(tmp_path, log=logging.getLogger("test"))
-    user = service.login_password("13800000000", "secret")
+    user = service.login_password("13800000000", "secret", "cid-1", "ab12")
     assert user["role"] == "parent"
     assert user["name"] == "小明"
     assert user["className"] == "初三(1)班" and user["school"] == "第一中学"
@@ -529,10 +536,40 @@ def test_login_password_error_keeps_logged_out(tmp_path, monkeypatch):
     monkeypatch.setattr(service_mod, "ZhixueClient", StubClient)
     service = ZhixueService(tmp_path, log=logging.getLogger("test"))
     with pytest.raises(ZhixueError) as info:
-        service.login_password("13800000000", "bad")
+        service.login_password("13800000000", "bad", "cid-1", "ab12")
     assert "账号或密码错误" in str(info.value)
     assert service.status()["loggedIn"] is False
     assert not (tmp_path / "session.json").exists()
+
+
+def test_login_password_requires_captcha_fields(tmp_path, monkeypatch):
+    import zhixue_scores.service as service_mod
+
+    StubClient.created = []
+    monkeypatch.setattr(service_mod, "ZhixueClient", StubClient)
+    service = ZhixueService(tmp_path, log=logging.getLogger("test"))
+    with pytest.raises(ZhixueError) as info:
+        service.login_password("13800000000", "secret")
+    assert "图形验证码" in str(info.value)
+    with pytest.raises(ZhixueError) as info:
+        service.login_password("13800000000", "secret", "cid-1", "  ")
+    assert "请输入图形验证码" in str(info.value)
+    with pytest.raises(ZhixueError) as info:
+        service.login_password("13800000000", "secret", "cid-1", "zzzz")
+    assert "图形验证码错误" in str(info.value)
+    assert not (tmp_path / "session.json").exists()
+
+
+def test_login_captcha_returns_picture_from_client(tmp_path, monkeypatch):
+    import zhixue_scores.service as service_mod
+
+    StubClient.created = []
+    monkeypatch.setattr(service_mod, "ZhixueClient", StubClient)
+    service = ZhixueService(tmp_path, log=logging.getLogger("test"))
+    captcha = service.login_captcha("13800000000", "secret")
+    assert captcha["captchaId"] == "cid-1"
+    assert captcha["image"].startswith("data:image/jpeg;base64,")
+    assert service.status()["loggedIn"] is False
 
 
 def test_logout_calls_logoff_and_clears_session(tmp_path, monkeypatch):
@@ -541,7 +578,7 @@ def test_logout_calls_logoff_and_clears_session(tmp_path, monkeypatch):
     StubClient.created = []
     monkeypatch.setattr(service_mod, "ZhixueClient", StubClient)
     service = ZhixueService(tmp_path, log=logging.getLogger("test"))
-    service.login_password("13800000000", "secret")
+    service.login_password("13800000000", "secret", "cid-1", "ab12")
     service.logout()
     assert StubClient.created[0].logoff_called is True
     assert service.status()["loggedIn"] is False
@@ -554,7 +591,7 @@ def test_session_is_restored_on_startup(tmp_path, monkeypatch):
     StubClient.created = []
     monkeypatch.setattr(service_mod, "ZhixueClient", StubClient)
     service = ZhixueService(tmp_path, log=logging.getLogger("test"))
-    service.login_password("13800000000", "secret")
+    service.login_password("13800000000", "secret", "cid-1", "ab12")
     restored = ZhixueService(tmp_path, log=logging.getLogger("test"))
     status = restored.status()
     assert status["loggedIn"] is True
@@ -576,3 +613,17 @@ def test_homework_report_works_from_cached_list_after_restart(tmp_path):
     report = restarted.get_study_report("h1", "homework")
     assert report.get("source") == "mobile" and report["groups"]
     assert client.calls[-1][0] == "mobile_homework_report_summary"
+
+
+def test_homeworks_empty_when_h5_list_answers_zero(tmp_path):
+    client = FakeClient()
+    client.h5_rows = []  # mhw list answered, but zero homework rows
+
+    def fail_homework(*args, **kwargs):
+        raise ZhixueError("接口返回错误：未获取到考试数据（code=40210）", code=40210)
+
+    client.get_all_reports = fail_homework
+    service = make_service(tmp_path, client)
+    result = service.get_homeworks()
+    assert result["items"] == []
+    assert result["source"] == "mobile_hw"

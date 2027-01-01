@@ -122,6 +122,7 @@ function setLoginError(msg) {
 function showLogin(message = '') {
   state.loggedIn = false;
   $('#loginOverlay').classList.remove('hidden');
+  resetLoginCaptcha();
   setLoginError(message);
   setLoginBusy(false);
   $('#userChip').style.display = 'none';
@@ -140,6 +141,57 @@ function setLoginBusy(busy, which = '') {
   pwdBtn.textContent = busy && which === 'password' ? '正在登录…' : '登录';
 }
 
+let loginCaptchaId = '';
+
+function resetLoginCaptcha(tip = '点“获取验证码”后显示') {
+  loginCaptchaId = '';
+  const img = $('#loginCaptchaImg');
+  if (img) { img.hidden = true; img.removeAttribute('src'); }
+  const placeholder = $('#loginCaptchaPlaceholder');
+  if (placeholder) placeholder.style.display = '';
+  const input = $('#loginCaptcha');
+  if (input) { input.value = ''; input.disabled = true; }
+  const tipEl = $('#loginCaptchaTip');
+  if (tipEl) tipEl.textContent = tip;
+}
+
+async function loadLoginCaptcha() {
+  const username = $('#loginUsername').value.trim();
+  const password = $('#loginPassword').value;
+  if (!username || !password) {
+    setLoginError('请先填写智学网账号和密码');
+    return false;
+  }
+  const btn = $('#loginCaptchaBtn');
+  btn.disabled = true;
+  try {
+    const data = await api('/api/login/captcha', { method: 'POST', body: { username, password } });
+    loginCaptchaId = data.captchaId || '';
+    const img = $('#loginCaptchaImg');
+    img.src = data.image || '';
+    img.hidden = false;
+    const placeholder = $('#loginCaptchaPlaceholder');
+    if (placeholder) placeholder.style.display = 'none';
+    const input = $('#loginCaptcha');
+    input.disabled = false;
+    input.value = '';
+    $('#loginCaptchaTip').textContent = '看不清？点击图片换一张';
+    return !!loginCaptchaId;
+  } catch (e) {
+    resetLoginCaptcha('获取失败，点击重试');
+    setLoginError(e.message || '获取图形验证码失败');
+    return false;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function refreshLoginCaptcha() {
+  setLoginError('');
+  const ok = await loadLoginCaptcha();
+  if (ok) $('#loginCaptcha').focus();
+}
+
 async function doPasswordLogin() {
   const username = $('#loginUsername').value.trim();
   const password = $('#loginPassword').value;
@@ -147,13 +199,38 @@ async function doPasswordLogin() {
     setLoginError('请先填写智学网账号和密码');
     return;
   }
+  if (!loginCaptchaId) {
+    // First click: fetch the picture captcha and ask for its characters.
+    setLoginError('');
+    const ok = await loadLoginCaptcha();
+    if (ok) {
+      setLoginError('');
+      $('#loginCaptcha').focus();
+      toast('请输入图片中的图形验证码', 'info');
+    }
+    return;
+  }
+  const captchaCode = $('#loginCaptcha').value.trim();
+  if (!captchaCode) {
+    setLoginError('请输入图形验证码');
+    $('#loginCaptcha').focus();
+    return;
+  }
   setLoginError('');
   setLoginBusy(true, 'password');
   try {
-    const data = await api('/api/login/password', { method: 'POST', body: { username, password } });
+    const data = await api('/api/login/password', {
+      method: 'POST',
+      body: { username, password, captchaId: loginCaptchaId, captchaCode },
+    });
+    resetLoginCaptcha();
     await onLoggedIn(data.user);
   } catch (e) {
     setLoginError(e.message || '登录失败');
+    // Captchas are single-use: fetch a fresh one so the next attempt can proceed.
+    const failedMsg = e.message || '登录失败';
+    await loadLoginCaptcha();
+    setLoginError(failedMsg);
   } finally {
     setLoginBusy(false);
   }
@@ -1180,6 +1257,13 @@ function bindEvents() {
 
   $('#passwordLoginBtn').addEventListener('click', doPasswordLogin);
   $('#loginPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') doPasswordLogin(); });
+  $('#loginUsername').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#loginPassword').focus(); });
+  $('#loginCaptcha').addEventListener('keydown', (e) => { if (e.key === 'Enter') doPasswordLogin(); });
+  $('#loginCaptchaBtn').addEventListener('click', refreshLoginCaptcha);
+  ['loginUsername', 'loginPassword'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('input', () => { if (loginCaptchaId) resetLoginCaptcha(); });
+  });
 
   // tables
   $('#examTableBody').addEventListener('click', (ev) => {

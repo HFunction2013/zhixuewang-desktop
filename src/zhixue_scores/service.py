@@ -812,13 +812,33 @@ class ZhixueService:
             ],
         }
 
-    def login_password(self, username: str, password: str) -> dict[str, Any]:
-        """Mobile app account-password login (RC4-encrypted password, token auth)."""
+    def login_captcha(self, username: str = "", password: str = "") -> dict[str, Any]:
+        """Fetch a picture captcha for the account-password login.
+
+        The passport login (same flow as the mobile App) needs a graphical captcha; the
+        returned ``image`` is a data URL, ``captchaId`` must be echoed back with the login.
+        """
+        username = (username or "").strip()
+        client = ZhixueClient(device_id=self.device_id, device_mac=self.device_mac)
+        captcha = client.get_login_captcha()
+        self.log.info("login captcha issued for %s", username or "-")
+        return captcha
+
+    def login_password(
+        self, username: str, password: str, captcha_id: str = "", captcha_code: str = ""
+    ) -> dict[str, Any]:
+        """App account-password login: passport SSO (picture captcha) → casLogin → token."""
         username = (username or "").strip()
         if not username or not password:
             raise ZhixueError("请输入账号和密码")
+        captcha_id = (captcha_id or "").strip()
+        captcha_code = (captcha_code or "").strip()
+        if not captcha_id:
+            raise ZhixueError("图形验证码已失效，请点击验证码刷新后重试")
+        if not captcha_code:
+            raise ZhixueError("请输入图形验证码")
         client = ZhixueClient(device_id=self.device_id, device_mac=self.device_mac)
-        login_info = client.login(username, password)
+        login_info = client.login(username, password, captcha_id, captcha_code)
         try:
             user = self._build_profile(client, login_info, username)
         except ZhixueError:
@@ -1060,7 +1080,11 @@ class ZhixueService:
             if not raw_rows and mhw_rows:
                 raw_rows = mhw_rows
                 source = "mobile_hw"
-            if not raw_rows and last_error is not None:
+            elif not raw_rows and mhw_rows == []:
+                # The H5 list answered with zero homework (common for parent accounts): that is
+                # a valid empty result, not a failure of the report endpoint.
+                source = "mobile_hw"
+            elif not raw_rows and last_error is not None:
                 raise last_error
 
         items = [normalize_report_item(row, kind) for row in raw_rows if isinstance(row, dict)]

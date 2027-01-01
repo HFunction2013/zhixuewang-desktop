@@ -1,12 +1,15 @@
 import json
 
+import pytest
+
 from zhixue_scores.api_client import (
+    LOGIN_RSA_MODULUS,
     ZhixueClient,
     ZhixueError,
     _to_number,
-    encrypt_password,
     encrypt_user_id,
     rc4_hex,
+    rsa_encrypt_password,
 )
 from zhixue_scores.service import (
     normalize_homework_detail,
@@ -27,79 +30,222 @@ def test_to_number():
     assert _to_number(True) is None
 
 
-def test_rc4_password_matches_known_vector():
-    # RC4("iflytek_pass_edp", "123456") is deterministic; verify the hex form (lower-case,
-    # truncated at the first NUL byte) and the public helpers built on top of it.
-    digest = encrypt_password("123456")
-    assert digest == rc4_hex("123456")
-    assert digest == digest.lower()
-    assert len(digest) % 2 == 0 and len(digest) > 0
+def test_rc4_helper_matches_native_routine():
     assert encrypt_user_id("u-1") == rc4_hex("u-1")
-    assert encrypt_password("123456") == "a3a5a1e0b8e6c1d2" or len(digest) >= 8
-
-
-def test_rc4_truncates_at_first_nul_byte():
     # RC4("iflytek_pass_edp", "m8GAF0wA") yields 0890af00fb0f119c: the native helper stops at
-    # the 0x00 byte, so the password sent by the app is the hex of the bytes before it.
+    # the 0x00 byte, so the value sent by the app is the hex of the bytes before it.
     assert rc4_hex("m8GAF0wA") == "0890af"
-    assert encrypt_password("m8GAF0wA") == "0890af"
 
 
-def test_login_uses_rc4_password_and_token(monkeypatch):
-    captured = {}
-
-    def fake_raw_json(self, method, url, **kwargs):
-        captured["method"] = method
-        captured["url"] = url
-        captured["data"] = kwargs.get("data")
-        captured["need_token"] = kwargs.get("need_token")
-        return {
-            "errorCode": 0,
-            "result": json.dumps({"token": "tok-1", "id": "user-1", "role": "parent", "name": "爸爸", "childrens": []}),
-        }
-
-    monkeypatch.setattr(ZhixueClient, "_raw_json", fake_raw_json)
-    client = ZhixueClient(device_id="dev-1", device_mac="aa:bb")
-    info = client.login("13800000000", "secret")
-    assert captured["method"] == "POST"
-    assert captured["url"] == "https://www.zhixue.com/container/app/login?"
-    assert captured["need_token"] is False
-    assert captured["data"]["loginName"] == "13800000000"
-    assert captured["data"]["password"] == encrypt_password("secret")
-    assert captured["data"]["description"] == "{'encrypt':['password']}"
-    assert captured["data"]["deviceId"] == "dev-1"
-    assert client.token == "tok-1"
-    assert client.user_id == "user-1"
-    assert info["role"] == "parent"
+def test_rsa_password_matches_pkcs1_block_layout():
+    size = (LOGIN_RSA_MODULUS.bit_length() + 7) // 8
+    digest = rsa_encrypt_password("secret")
+    assert len(digest) == size * 2
+    assert digest == digest.lower()
+    int(digest, 16)  # pure hex
+    # PKCS#1 v1.5 type-2 padding uses random non-zero bytes, so every call differs.
+    assert rsa_encrypt_password("secret") != digest
+    with pytest.raises(ZhixueError):
+        rsa_encrypt_password("x" * 300)
 
 
-def test_login_maps_error_codes(monkeypatch):
-    monkeypatch.setattr(
-        ZhixueClient,
-        "_raw_json",
-        lambda self, method, url, **kw: {"errorCode": 1002, "errorInfo": "用户名或密码错误", "success": False},
-    )
-    client = ZhixueClient()
-    try:
-        client.login("13800000000", "bad")
-        raise AssertionError("expected error")
-    except ZhixueError as exc:
-        assert "账号或密码错误" in str(exc)
-        assert exc.code == 1002 and client.token == ""
+def test_rsa_password_roundtrips_with_a_local_keypair(monkeypatch):
+    # Generate a small RSA keypair and verify the wire format: RSA/ECB/PKCS1Padding over the
+    # reversed password (what com.iflytek.oauth.commonlogin.c.a() produces).
+    import zhixue_scores.api_client as api_mod
+
+    p, q = (1 << 61) - 1, (1 << 89) - 1  # Mersenne primes -> ~150-bit modulus
+    n = p * q
+    e = 65537
+    d = pow(e, -1, (p - 1) * (q - 1))
+    monkeypatch.setattr(api_mod, "LOGIN_RSA_MODULUS", n)
+    monkeypatch.setattr(api_mod, "LOGIN_RSA_EXPONENT", e)
+    hexed = rsa_encrypt_password("sec")
+    decrypted = pow(int(hexed, 16), d, n).to_bytes((n.bit_length() + 7) // 8, "big")
+    assert decrypted[:2] == b"\x00\x02"
+    assert decrypted.endswith(b"\x00ces")  # reversed "sec"
+    pad = decrypted[2:-4]
+    assert all(b != 0 for b in pad)
 
 
-def test_login_surfaces_captcha_related_errors(monkeypatch):
-    for code, keyword in ((5, "图形验证码"), (107, "滑块"), (104, "验证码")):
-        monkeypatch.setattr(
-            ZhixueClient,
-            "_raw_json",
-            lambda self, method, url, **kw: {"errorCode": code, "errorInfo": "x"},
+class FakeResponse:
+    def __init__(self, payload=None, content=b"", headers=None, status=200):
+        self._payload = payload
+        self.content = content
+        self.headers = headers or {}
+        self.status_code = status
+        self.ok = 200 <= status < 300
+        self.text = json.dumps(payload) if payload is not None else ""
+
+    def json(self):
+        if self._payload is None:
+            raise ValueError("no json")
+        return self._payload
+
+
+class FakeSession:
+    """Stubs requests.Session for the passport SSO + casLogin calls only."""
+
+    def __init__(self, routes):
+        self.routes = routes
+        self.calls = []
+
+    def post(self, url, data=None, timeout=None, **kwargs):
+        self.calls.append(("POST", url, dict(data or {}), kwargs.get("headers") or {}))
+        handler = self.routes[url]
+        return handler(dict(data or {}))
+
+    def get(self, url, timeout=None, **kwargs):
+        self.calls.append(("GET", url, {}, {}))
+        handler = self.routes[url]
+        return handler()
+
+    def request(self, method, url, **kwargs):
+        data = dict(kwargs.get("data") or {})
+        self.calls.append((method, url, data, kwargs.get("headers") or {}))
+        handler = self.routes.get(url)
+        if handler is not None:
+            return handler(data)
+        return FakeResponse({"errorCode": 0, "result": "{}"})
+
+
+def _sso(payload):
+    return lambda form: FakeResponse(payload)
+
+
+def test_login_captcha_fetches_picture_and_encodes_data_url(monkeypatch):
+    import zhixue_scores.api_client as api_mod
+
+    def sso(form):
+        assert form["method"] == "sso.account.login.captcha"
+        assert form["captchaId"] == ""
+        assert form["appId"] == "zhixue_parent" and form["client"] == "android"
+        assert json.loads(form["extInfo"])["deviceId"] == "dev-1"
+        return FakeResponse(
+            {
+                "code": "success",
+                "data": {
+                    "captchaId": "cid-1",
+                    "captchaType": "pic",
+                    "captchaUrl": "https://open.changyan.com/sso/loginCaptcha?captchaId=cid-1",
+                },
+            }
         )
-        try:
-            ZhixueClient().login("13800000000", "pw")
-            raise AssertionError("expected error")
-        except ZhixueError as exc:
-            assert keyword in str(exc)
+
+    session = FakeSession({api_mod.SSO_URL: sso})
+    session.routes["https://open.changyan.com/sso/loginCaptcha?captchaId=cid-1"] = lambda: FakeResponse(
+        content=b"\xff\xd8JPEG", headers={"Content-Type": "image/jpeg;charset=UTF-8"}
+    )
+    client = ZhixueClient(device_id="dev-1", device_mac="aa:bb")
+    client.session = session
+    captcha = client.get_login_captcha()
+    assert captcha["captchaId"] == "cid-1" and captcha["captchaType"] == "pic"
+    assert captcha["image"].startswith("data:image/jpeg;base64,")
+    import base64
+
+    assert base64.b64decode(captcha["image"].split(",", 1)[1]) == b"\xff\xd8JPEG"
+
+
+def test_login_uses_passport_v2_extend_and_caslogin(monkeypatch):
+    import zhixue_scores.api_client as api_mod
+
+    def sso(form):
+        method = form["method"]
+        if method == "sso.login.account.v2":
+            assert form["username"] == "13800000000"
+            assert form["captchaType"] == "pic" and form["captchaId"] == "cid-1" and form["captchaCode"] == "ab12"
+            assert form["encode"] == "true" and form["encodeType"] == "R2/P"
+            key_hex_len = ((LOGIN_RSA_MODULUS.bit_length() + 7) // 8) * 2
+            assert len(form["password"]) == key_hex_len
+            assert all(c in "0123456789abcdef" for c in form["password"])
+            assert json.loads(form["extInfo"])["deviceId"] == "dev-1"
+            return FakeResponse(
+                {
+                    "code": "success",
+                    "data": {"tgt": "TGT-1", "at": "AT-RAW", "userId": "u-9", "loginType": "mobile"},
+                }
+            )
+        if method == "sso.extend.tgt":
+            assert form["tgt"] == "TGT-1" and form["deviceId"] == "dev-1" and form["appId"] == "zhixue_parent"
+            return FakeResponse({"code": "success", "data": {"at": "AT-EXT"}})
+        raise AssertionError(method)
+
+    def cas(form):
+        assert form == {"at": "AT-EXT", "userId": "u-9"}
+        return FakeResponse(
+            {
+                "errorCode": 0,
+                "result": json.dumps({"token": "tok-1", "id": "u-9", "role": "parent", "userInfo": {"name": "爸爸"}}),
+            }
+        )
+
+    session = FakeSession({api_mod.SSO_URL: sso, api_mod.BASE_URL + "/container/app/login/casLogin": cas})
+    client = ZhixueClient(device_id="dev-1", device_mac="aa:bb")
+    client.session = session
+    info = client.login("13800000000", "secret", "cid-1", "ab12")
+    assert info["role"] == "parent"
+    assert client.token == "tok-1" and client.user_id == "u-9"
+    # The casLogin call must not carry a (stale) token header.
+    cas_call = [c for c in session.calls if c[1].endswith("/casLogin")][0]
+    assert "sucUserToken" not in cas_call[3]
+    assert [c[1].split("/")[-1].split("?")[0] for c in session.calls] == [
+        "api", "api", "casLogin",
+    ]
+
+
+def test_login_requires_captcha_before_calling_network():
+    client = ZhixueClient()
+    with pytest.raises(ZhixueError) as info:
+        client.login("13800000000", "pw")
+    assert "图形验证码" in str(info.value)
+    with pytest.raises(ZhixueError) as info:
+        client.login("13800000000", "pw", "cid-1", "")
+    assert "图形验证码" in str(info.value)
+
+
+def test_login_maps_passport_error_codes(monkeypatch):
+    import zhixue_scores.api_client as api_mod
+
+    for code, message, keyword in (
+        ("mismatched.argument.captcha", "验证码验证失败", "图形验证码错误"),
+        ("error.credentials.bad", "bad credentials", "账号或密码错误"),
+        ("error.credentials.user.not.exist", "no user", "账号或密码错误"),
+        ("error.credentials.user.forbidden", "forbidden", "限制登录"),
+        ("error.credentials.bad.multi", "too many", "次数过多"),
+        ("password.is.weak", "weak", "密码强度不足"),
+    ):
+        session = FakeSession(
+            {api_mod.SSO_URL: _sso({"code": code, "message": message, "data": {}})}
+        )
+        client = ZhixueClient(device_id="dev-1")
+        client.session = session
+        with pytest.raises(ZhixueError) as info:
+            client.login("13800000000", "pw", "cid-1", "ab12")
+        assert keyword in str(info.value)
+        assert info.value.code == code and client.token == ""
+
+
+def test_login_reports_caslogin_errors(monkeypatch):
+    import zhixue_scores.api_client as api_mod
+
+    def sso(form):
+        if form["method"] == "sso.login.account.v2":
+            return FakeResponse({"code": "success", "data": {"tgt": "T", "at": "A", "userId": "u-9"}})
+        return FakeResponse({"code": "success", "data": {"at": "A2"}})
+
+    session = FakeSession(
+        {
+            api_mod.SSO_URL: sso,
+            api_mod.BASE_URL + "/container/app/login/casLogin": lambda form: FakeResponse(
+                {"errorCode": 50011, "errorInfo": "invalid"}
+            ),
+        }
+    )
+    client = ZhixueClient(device_id="dev-1")
+    client.session = session
+    with pytest.raises(ZhixueError) as info:
+        client.login("13800000000", "pw", "cid-1", "ab12")
+    assert "50011" in str(info.value) and client.token == ""
 
 
 def test_signed_headers_contain_mobile_signature_and_token():

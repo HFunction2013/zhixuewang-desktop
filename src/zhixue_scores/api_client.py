@@ -3,15 +3,21 @@
 This is a desktop port of what the Android app (``com.iflytek.elpmobile.smartlearning``
 1.8.2624) sends over the wire.  There is no browser, no web cookie and no ``XToken``:
 
-* Login: ``POST https://www.zhixue.com/container/app/login?`` with the account name and the
-  password encrypted by the app's native RC4 routine (``jniEncryptPwd``).
+* Login: the account password is verified by the iFlytek passport (讯飞通行证) SSO API
+  ``POST https://open.changyan.com/sso/v1/api`` (``method=sso.login.account.v2``) with the
+  password RSA-encrypted exactly like the in-app OAuth SDK.  That call requires a graphical
+  captcha (``method=sso.account.login.captcha`` → ``captchaType=pic``), which the desktop UI
+  shows on the login card.  The returned ``tgt`` is then extended for the Zhixue container
+  (``method=sso.extend.tgt``) and exchanged for the Zhixue token through
+  ``POST https://www.zhixue.com/container/app/login/casLogin``.
 * Authenticated calls: ``token`` is added to the query (GET) or form body (POST), and the
   headers ``sucUserToken: <token>`` plus ``userId: <rc4(userId)>`` are attached.
 * Every call carries the mobile signature headers (``authbizcode`` / ``authguid`` /
   ``authtimestamp`` / ``authtoken``) and the device headers the gateway expects.
 
 Endpoint list and parameter names come from the decompiled APK
-(``com/iflytek/elpmobile/paper/engine/network/a.java`` and the managers that call it).
+(``com/iflytek/oauth/commonlogin/c.java``, ``i.java``, ``com/iflytek/elpmobile/framework/independent/module/module/SdkLoginHelper.java``
+and ``com/iflytek/elpmobile/paper/engine/network/a.java``).
 """
 
 from __future__ import annotations
@@ -41,10 +47,44 @@ DEFAULT_DEVICE_ID = "zhixuewang-desktop"
 DEFAULT_DEVICE_MAC = "00:00:00:00:00:00"
 USER_AGENT = "okhttp/3.12.0"
 ACCEPT = "application/json, text/plain, */*"
-PASSWORD_DESCRIPTION = "{'encrypt':['password']}"
 MOBILE_APP_HEADERS = {
     "appName": "com.zhixue.student",
     "sucOriginAppKey": "zhixue_student",
+}
+
+# --- iFlytek passport (讯飞通行证) SSO: the real login path of the in-app OAuth SDK. ---------
+# The legacy ``POST /container/app/login?`` password endpoint now always answers code=1002,
+# so the client logs in exactly like the app does: passport SSO (v2 + picture captcha) →
+# ``sso.extend.tgt`` → ``/container/app/login/casLogin`` (at + userId) → Zhixue token.
+SSO_URL = "https://open.changyan.com/sso/v1/api"
+SSO_APP_ID = "zhixue_parent"
+SSO_WEB_USER_AGENT = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36"
+SSO_DEVICE_NAME = "Xiaomi,Redmi,Mi"
+# RSA public key of the passport password field (com.iflytek.oauth.commonlogin.c.a).
+LOGIN_RSA_MODULUS = int(
+    "00ccd806a03c7391ee8f884f5902102d95f6d534d597ac42219dd8a79b1465e1"
+    "86c0162a6771b55e7be7422c4af494ba0112ede4eb00fc751723f2c235ca4198"
+    "76e7103ea904c29522b72d754f66ff1958098396f17c6cd2c9446e8c2bb5f400"
+    "0a9c1c6577236a57e270bef07e7fe7bbec1f0e8993734c8bd4750e01feb21b6dc9",
+    16,
+)
+LOGIN_RSA_EXPONENT = 65537
+
+# ``code`` strings returned by the passport SSO API, mapped to readable hints.
+SSO_ERROR_HINTS = {
+    "error.credentials.bad": "账号或密码错误",
+    "error.credentials.user.not.exist": "账号或密码错误",
+    "error.credentials.user.forbidden": "账号已被限制登录，请在手机 App 上查看账号状态",
+    "error.credentials.bad.multi": "密码错误次数过多，请稍后再试或在手机 App 上找回密码",
+    "mismatched.argument.captcha": "图形验证码错误或已过期，请重新输入",
+    "missing.argument.captcha": "请填写图形验证码",
+    "missing.argument.captchaId": "图形验证码已过期，请点击验证码刷新",
+    "missing.argument.captchaCode": "请填写图形验证码",
+    "invalid.argument.captcha": "图形验证码已失效，请点击验证码刷新",
+    "missing.argument.thirdCaptchaParam": "需要滑块验证，请稍后重试或在手机 App 上登录一次",
+    "password.is.weak": "密码强度不足，请先在手机 App 上修改密码",
+    "examno.multi.user": "该账号关联了多个用户，暂不支持密码登录",
+    "mismatched.argument.deviceId": "登录设备校验失败，请重试",
 }
 
 # ``errorCode`` values the mobile login / gateway may return, mapped to readable hints.
@@ -127,12 +167,28 @@ def rc4_hex(text: str, key: bytes = RC4_KEY) -> str:
     return raw.hex()
 
 
-def encrypt_password(password: str) -> str:
-    return rc4_hex(password)
-
-
 def encrypt_user_id(user_id: str) -> str:
     return rc4_hex(user_id)
+
+
+def rsa_encrypt_password(password: str) -> str:
+    """Encrypt the password the way the passport login does (``c.a()`` in the OAuth SDK).
+
+    RSA/ECB/PKCS1Padding over ``reverse(password)`` with the passport public key, returned as
+    lower-case hex.  PKCS#1 v1.5 type-2 padding needs random non-zero bytes, which the SDK's
+    native helper builds the same way.
+    """
+    message = str(password)[::-1].encode("utf-8")
+    size = (LOGIN_RSA_MODULUS.bit_length() + 7) // 8
+    pad_len = size - len(message) - 3
+    if pad_len < 8:
+        raise ZhixueError("密码过长，无法加密")
+    padding = bytearray()
+    while len(padding) < pad_len:
+        chunk = uuid.uuid4().bytes
+        padding.extend(b for b in chunk if b != 0)
+    block = b"\x00\x02" + bytes(padding[:pad_len]) + b"\x00" + message
+    return pow(int.from_bytes(block, "big"), LOGIN_RSA_EXPONENT, LOGIN_RSA_MODULUS).to_bytes(size, "big").hex()
 
 
 def is_ok_code(code: Any) -> bool:
@@ -278,31 +334,133 @@ class ZhixueClient:
         return {}
 
     # ------------------------------------------------------------------ account
+    def _sso_identity(self) -> dict[str, str]:
+        """Common identity fields every passport SSO call carries (device binding)."""
+        return {
+            "appId": SSO_APP_ID,
+            "client": "android",
+            "deviceId": self.device_id,
+            "deviceName": SSO_DEVICE_NAME,
+            "osType": "android",
+            "userAgent": SSO_WEB_USER_AGENT,
+            "networkState": "wifi",
+            "userProxy": "false",
+            "extInfo": json.dumps({"deviceId": self.device_id}, separators=(",", ":")),
+        }
+
+    def _sso_call(self, form: dict[str, Any], timeout: int = 25) -> dict[str, Any]:
+        """POST to the passport SSO gateway; raises ``ZhixueError`` unless ``code == success``."""
+        payload_form = {k: v for k, v in form.items() if v is not None}
+        try:
+            resp = self.session.post(SSO_URL, data=payload_form, timeout=timeout)
+        except requests.RequestException as exc:
+            raise ZhixueError(f"无法连接讯飞通行证登录服务：{exc}")
+        try:
+            payload = resp.json()
+        except ValueError:
+            raise ZhixueError(f"登录服务返回了无法解析的内容（HTTP {resp.status_code}）")
+        if not isinstance(payload, dict):
+            raise ZhixueError("登录服务返回格式异常")
+        code = str(payload.get("code") or "")
+        if code != "success":
+            raw_msg = str(payload.get("message") or "")
+            hint = SSO_ERROR_HINTS.get(code)
+            if hint and raw_msg and raw_msg not in hint:
+                message = f"{hint}（{raw_msg}）"
+            elif hint:
+                message = f"{hint}（{code}）"
+            else:
+                message = f"登录失败：{raw_msg or '未知错误'}（{code or '无错误码'}）"
+            raise ZhixueError(message, code=code, payload=payload)
+        data = payload.get("data")
+        return data if isinstance(data, dict) else {}
+
+    def get_login_captcha(self) -> dict[str, Any]:
+        """Fetch a picture captcha for the password login (as a data URL for the desktop UI).
+
+        Returns ``{"captchaId", "captchaType", "image"}`` where ``image`` is a
+        ``data:image/...;base64,`` string ready for ``<img src>``.
+        """
+        data = self._sso_call(
+            {**self._sso_identity(), "method": "sso.account.login.captcha", "captchaId": ""}
+        )
+        captcha_id = str(data.get("captchaId") or "")
+        captcha_url = str(data.get("captchaUrl") or "")
+        if not captcha_id or not captcha_url:
+            raise ZhixueError("获取图形验证码失败：响应缺少 captchaId/captchaUrl")
+        try:
+            resp = self.session.get(captcha_url, timeout=20)
+        except requests.RequestException as exc:
+            raise ZhixueError(f"下载图形验证码失败：{exc}")
+        if not resp.ok or not resp.content:
+            raise ZhixueError(f"下载图形验证码失败（HTTP {resp.status_code}）")
+        mime = (resp.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip() or "image/jpeg"
+        encoded = base64.b64encode(resp.content).decode("ascii")
+        return {
+            "captchaId": captcha_id,
+            "captchaType": str(data.get("captchaType") or "pic"),
+            "image": f"data:{mime};base64,{encoded}",
+        }
+
     def login(
         self,
         login_name: str,
         password: str,
-        *,
-        login_type: str = "",
-        auto_login: str = "",
+        captcha_id: str = "",
+        captcha_code: str = "",
     ) -> dict[str, Any]:
-        """Account-password login using the app's RC4 password encryption.
+        """Account-password login through the in-app passport flow (no browser, no cookie).
 
-        Returns the parsed ``result`` object (token / id / role / name / childrens / ...).
-        Raises ``ZhixueError`` with a readable message when the gateway rejects the credentials.
+        ``captcha_id`` / ``captcha_code`` come from :meth:`get_login_captcha`.  Returns the
+        ``casLogin`` result object (token / id / role / userInfo / childrens / ...) and stores
+        ``token`` / ``user_id`` on the client.  Raises ``ZhixueError`` with a readable message
+        when the passport or the Zhixue container rejects the credentials.
         """
-        form: dict[str, Any] = {
-            "loginName": login_name,
-            "password": encrypt_password(password),
-            "description": PASSWORD_DESCRIPTION,
-            "deviceMac": self.device_mac,
-            "deviceId": self.device_id,
-        }
-        if login_type:
-            form["type"] = login_type
-        if auto_login:
-            form["autoLogin"] = auto_login
-        payload = self._raw_json("POST", BASE_URL + "/container/app/login?", data=form, need_token=False)
+        identity = self._sso_identity()
+        if not captcha_id:
+            raise ZhixueError("请先获取图形验证码（captchaId 为空）", code="missing.argument.captchaId")
+        if not str(captcha_code or "").strip():
+            raise ZhixueError("请填写图形验证码", code="missing.argument.captchaCode")
+        grant = self._sso_call(
+            {
+                **identity,
+                "encode": "true",
+                "encodeType": "R2/P",
+                "method": "sso.login.account.v2",
+                "key": "auto",
+                "username": login_name,
+                "password": rsa_encrypt_password(password),
+                "useAreaExamNo": "false",
+                "needToken": "false",
+                "ncetAppId": "",
+                "captchaType": "pic",
+                "captchaId": captcha_id,
+                "captchaCode": str(captcha_code).strip(),
+            }
+        )
+        tgt = str(grant.get("tgt") or "")
+        grant_user_id = str(grant.get("userId") or "")
+        if not tgt or not grant_user_id:
+            raise ZhixueError("登录失败：通行证未返回凭据", payload=grant)
+        # Exchange the passport ticket for one addressed to the Zhixue app container.  The
+        # deviceId must match the one used above, otherwise the gateway answers
+        # ``mismatched.argument.deviceId``.
+        at = str(grant.get("at") or "")
+        try:
+            extended = self._sso_call({"tgt": tgt, "method": "sso.extend.tgt", **identity})
+            at = str(extended.get("at") or at)
+        except ZhixueError:
+            # Falling back to the grant's own ``at`` keeps the login working when the extend
+            # endpoint is temporarily unavailable.
+            pass
+        if not at:
+            raise ZhixueError("登录失败：通行证未返回访问票据")
+        payload = self._raw_json(
+            "POST",
+            BASE_URL + "/container/app/login/casLogin",
+            data={"at": at, "userId": grant_user_id},
+            need_token=False,
+        )
         if not isinstance(payload, dict):
             raise ZhixueError("登录失败：接口返回格式异常")
         code = payload.get("errorCode", payload.get("code"))
@@ -321,7 +479,7 @@ class ZhixueClient:
         if not token:
             raise ZhixueError("登录失败：响应中没有 token", payload=payload)
         self.token = token
-        self.user_id = str(result.get("id") or "")
+        self.user_id = str(result.get("id") or grant_user_id)
         return result
 
     def logoff(self) -> None:
