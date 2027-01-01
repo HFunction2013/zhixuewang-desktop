@@ -646,6 +646,202 @@ class ZhixueClient:
             params["childrenId"] = children_id
         return self._json("GET", APP_BASE_URL + "/study/report/exam/getUserSubjectKnowledgeRatio", params=params)
 
+    # ------------------------------------------------------------------ child switch + 学情报告 H5 (/zxbReport)
+    def switch_child(self, child_id: str, wait_timeout: float = 12.0) -> dict[str, Any]:
+        """Make ``child_id`` the server-side current child of a parent account.
+
+        Parent accounts always receive the data of ``curChildId``: the ``childrenId``
+        parameter sent to the report APIs is ignored by the server.  The App switches the
+        current child (我的>绑定学生帐号) through this endpoint, so the desktop must do the
+        same before loading the lists of another child.
+        """
+        child_id = str(child_id or "").strip()
+        if not child_id:
+            raise ZhixueError("缺少孩子 id")
+        self._json("GET", BASE_URL + "/container/app/center/binds/setChangeChildren", params={"userId": child_id})
+        deadline = time.time() + wait_timeout
+        while True:
+            try:
+                info = self.get_user_info()
+            except ZhixueError:
+                info = {}
+            if str(info.get("curChildId") or info.get("childId") or "") == child_id:
+                # The report backend updates slightly after getUserInfo; give it a moment so
+                # the very next report call already belongs to the new child.
+                time.sleep(1.0)
+                return info
+            if time.time() >= deadline:
+                raise ZhixueError("切换孩子失败或超时，请稍后重试")
+            time.sleep(0.8)
+
+    def _zxb_request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Optional[dict[str, Any]] = None,
+        data: Optional[dict[str, Any]] = None,
+        timeout: int = 30,
+    ) -> dict[str, Any]:
+        """Call one of the ``/zxbReport`` endpoints used by the 学情报告 H5 page."""
+        if not self.token:
+            raise AuthError("请先登录")
+        headers = self._sign_headers()
+        headers["token"] = self.token
+        query = {k: v for k, v in (params or {}).items() if v is not None and v != ""}
+        form = {k: v for k, v in (data or {}).items() if v is not None and v != ""}
+        upper = method.upper()
+        # The token must be sent once: in the form for POST, in the query for GET (sending it
+        # twice makes endpoints like academicYear answer errorCode 3001 "Token过期").
+        if upper == "GET":
+            query["token"] = self.token
+        else:
+            form["token"] = self.token
+        r = self.session.request(
+            upper,
+            BASE_URL + "/zxbReport" + path,
+            params=query or None,
+            data=form if upper != "GET" else None,
+            headers=headers,
+            timeout=timeout,
+        )
+        if r.status_code in (301, 302, 401, 403):
+            raise AuthError("登录状态已失效，请重新登录")
+        if not r.ok:
+            raise ZhixueError(f"请求失败（HTTP {r.status_code}）：{BASE_URL}/zxbReport{path}")
+        body = (r.text or "").strip()
+        if not body:
+            return {}
+        try:
+            parsed = r.json()
+        except ValueError:
+            raise ZhixueError(f"接口返回了无法解析的内容：{body[:200]}")
+        if isinstance(parsed, dict):
+            return parsed
+        return {"result": parsed}
+
+    def get_zxb_academic_years(self) -> list[dict[str, Any]]:
+        payload = self._zxb_request("POST", "/base/common/academicYear")
+        result = payload.get("result")
+        if not isinstance(result, list):
+            return []
+        return [y for y in result if isinstance(y, dict)]
+
+    def get_zxb_page_reports(
+        self,
+        report_type: str = "exam",
+        page_index: int = 1,
+        page_size: int = 20,
+        actual_position: int = 0,
+        start_school_year: str = "",
+        end_school_year: str = "",
+        subject_code: str = "",
+        exam_name: str = "",
+    ) -> dict[str, Any]:
+        data: dict[str, Any] = {
+            "pageIndex": page_index,
+            "actualPosition": actual_position,
+            "reportType": report_type,
+            "pageSize": page_size,
+        }
+        if start_school_year:
+            data["startSchoolYear"] = str(start_school_year)
+        if end_school_year:
+            data["endSchoolYear"] = str(end_school_year)
+        if exam_name:
+            data["examName"] = exam_name
+        if report_type == "homework" and subject_code:
+            data["subjectCode"] = subject_code
+        payload = self._zxb_request("POST", "/report/getPageAllExamList", data=data)
+        code = payload.get("errorCode")
+        if str(code) == "40210":
+            return {"examInfoList": [], "hasNextPage": False, "pagination": {"pageIndex": page_index, "actualPosition": actual_position}}
+        if code not in (None, 0, "0"):
+            msg = payload.get("errorInfo") or payload.get("message") or str(code)
+            raise ZhixueError(f"接口返回错误：{msg}（code={code}）", code=code, payload=payload)
+        result = payload.get("result")
+        if isinstance(result, dict):
+            return result
+        if isinstance(result, list):
+            return {"examInfoList": result, "hasNextPage": False}
+        return {}
+
+    def get_zxb_all_reports(
+        self,
+        report_type: str = "exam",
+        subject_code: str = "",
+        exam_name: str = "",
+        page_size: int = 20,
+        max_pages: int = 40,
+    ) -> list[dict[str, Any]]:
+        """All report rows of a report type across every school year (学情报告 list API)."""
+        years: list[dict[str, Any]] = []
+        try:
+            years = self.get_zxb_academic_years()
+        except AuthError:
+            raise
+        except ZhixueError:
+            years = []
+        ranges: list[tuple[str, str]] = []
+        for year in years:
+            begin = str(year.get("beginTime") or "")
+            end = str(year.get("endTime") or "")
+            if begin and end:
+                ranges.append((begin, end))
+        if not ranges:
+            ranges = [("", "")]
+        items: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for begin, end in ranges:
+            page = 1
+            actual = 0
+            while page <= max_pages:
+                result = self.get_zxb_page_reports(
+                    report_type, page, page_size, actual, begin, end, subject_code, exam_name
+                )
+                rows = result.get("examInfoList")
+                if not isinstance(rows, list) or not rows:
+                    break
+                fresh = 0
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    key = str(row.get("examId") or row.get("reportId") or row.get("id") or "")
+                    if key and key in seen:
+                        continue
+                    if key:
+                        seen.add(key)
+                    items.append(row)
+                    fresh += 1
+                if fresh == 0:
+                    break
+                has_next = result.get("hasNextPage")
+                if has_next is False or (has_next is None and len(rows) < page_size):
+                    break
+                actual += len(rows)
+                page += 1
+        return items
+
+    def get_zxb_report_main(self, exam_id: str) -> dict[str, Any]:
+        """Score report of one exam (papers with userScore + totalScore) from the H5 API."""
+        if not exam_id:
+            return {}
+        payload = self._zxb_request("GET", "/report/exam/getReportMain", params={"examId": exam_id})
+        code = payload.get("errorCode")
+        if not payload or code in (40201, 1111, "40201", "1111", 40210, "40210"):
+            return {}
+        if code not in (None, 0, "0"):
+            msg = payload.get("errorInfo") or payload.get("message") or str(code)
+            raise ZhixueError(f"接口返回错误：{msg}（code={code}）", code=code, payload=payload)
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def get_zxb_homework_subjects(self) -> dict[str, Any]:
+        """Whether the child supports 练习报告 (homework) and the subject codes to filter by."""
+        payload = self._zxb_request("GET", "/report/getSupportHomeworkAndPriSubject")
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
     # ------------------------------------------------------------------ homework H5 endpoints (mhw.zhixue.com)
     def _mobile_headers(self) -> dict[str, str]:
         if not self.token:

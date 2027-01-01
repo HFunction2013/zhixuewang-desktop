@@ -169,6 +169,13 @@ class Handler(BaseHTTPRequestHandler):
                     str(body.get("captchaCode") or ""),
                 )
                 self._ok({"user": user})
+            elif path == "/api/child":
+                child_id = str(body.get("childId") or body.get("child_id") or "")
+                if not child_id:
+                    self._fail("缺少参数 childId")
+                    return
+                user = service.select_child(child_id)
+                self._ok({"user": user})
             elif path == "/api/logout":
                 service.logout()
                 self._ok({"loggedIn": False})

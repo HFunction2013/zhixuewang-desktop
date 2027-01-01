@@ -80,6 +80,8 @@ input, textarea, select { font-family: inherit; font-size: 14px; }
 .user-chip { display: flex; align-items: center; gap: 10px; padding: 4px 12px 4px 5px; background: #fff; border: 1px solid var(--line); border-radius: 999px; }
 .avatar { width: 30px; height: 30px; border-radius: 50%; background: linear-gradient(135deg, #5b7cfa, #7b95ff); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; }
 .user-name { font-size: 13px; font-weight: 600; line-height: 1.25; }
+.child-select { height: 28px; max-width: 170px; border: 1px solid var(--line); border-radius: 999px; background: #f8faff; color: var(--ink); font-size: 12px; padding: 0 8px; cursor: pointer; }
+.child-select:disabled { opacity: .6; cursor: default; }
 .user-school { font-size: 11px; color: var(--ink-3); line-height: 1.25; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .btn {

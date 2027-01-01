@@ -14,12 +14,14 @@ Windows 桌面小工具：登录你自己的智学网账号，查看、趋势分
   - 失败情况按通行证返回的 `code` 给出中文提示：`mismatched.argument.captcha` →「图形验证码错误或已过期」（验证码一次性，失败后界面会自动换一张新图）、`error.credentials.bad / user.not.exist` →「账号或密码错误」、`error.credentials.user.forbidden` →「账号已被限制登录」、`error.credentials.bad.multi` →「密码错误次数过多」、`password.is.weak` →「密码强度不足」；
   - 说明：App 旧的 `/container/app/login?` 密码直连接口现已失效（对真实账号恒返回 `1002`），所以改用上面这条 App 真正在用的通行证登录链路；全流程只发手机端接口请求，不使用任何网页端 Cookie / XToken。
 - **总览**：考了几次、最近一次考试 / 作业得分、平均得分率、总分走势、最近一次考试各科得分率。
+- **家长账号切换孩子**：页头的孩子下拉框可切换当前孩子；切换时按手机 App 的做法调用 `GET /container/app/center/binds/setChangeChildren?userId=<孩子 id>` 让服务端切换当前孩子（学情报告接口会忽略 `childrenId` 参数，只返回服务端当前孩子的数据），切换后自动清空缓存并重新加载该孩子的考试 / 作业。
+- **考试 / 作业列表**：与手机端「学情报告」（H5 `www.zhixue.com/zxbReport/*`）一致：先取 `POST /zxbReport/base/common/academicYear` 的学年列表，再按学年分页调用 `POST /zxbReport/report/getPageAllExamList`（`reportType=exam|homework`，`startSchoolYear/endSchoolYear` 为学年起止毫秒时间戳）；无数据的学年返回 `40210` 按空处理。该接口不可用时自动回退旧的 `POST /zhixuebao/report/getPageAllExamList`。
 - **考试**：按时间倒序列出全部考试，点开可看总分、各科得分 / 满分 / 得分率 / 排名。
-- **作业**：列出全部作业及得分、科目、类型、得分率——数据来自手机端 `POST /zhixuebao/report/getPageAllExamList`（`reportType=homework`）；
+- **作业**：列出全部作业及得分、科目、类型、得分率；
   - 同时会尝试 App 的作业 H5 接口（`mhw.zhixue.com` 的 `stuapp/getStudentHomeWorkList` 与 `hwreport/student/studentReport`），把 `hwId / classId / stuHwId` 等参数合并进作业条目，用于「作业学情报告」和逐题详情；该接口不可用时自动只用手机端主接口，不影响列表与得分；
   - 家长账号下的作业列表接口常返回 `40210`（未获取到考试数据），此时若作业 H5 列表正常应答但为 0 条，按「暂无作业」展示空列表，而不是报错。
 - **学情报告**（对齐智学网手机 App 的「学情报告」，数据全部来自手机端接口）：
-  - 主报告：`POST /zhixuebao/report/getRecentAllExamInfo` 取总分 / 满分 / 得分率与各科成绩；`POST app.zhixue.com/study/newreport/paper/getScoreGap` 取各科班级平均分、最高分与分差；
+  - 主报告：优先 `GET /zxbReport/report/exam/getReportMain?examId=<id>`（手机端学情报告 H5 的接口，返回 `paperList` 各科 `userScore/standardScore` 与 `totalScore` 总分；未发布 / 无权限时返回 200 空响应或 `40201`，按无数据处理并回退旧的 `POST /zhixuebao/report/getRecentAllExamInfo`）；`POST app.zhixue.com/study/newreport/paper/getScoreGap` 取各科班级平均分、最高分与分差；
   - 各科满分与得分率：`GET /zhixuebao/report/getPaperAnalysis` 逐题得分汇总得到（手机端列表接口不直接给单科满分），同时统计题目数与失分题数；
   - 单科「学科报告」：知识点掌握表（由逐题解析中的知识点汇总：题目占比 / 我的得分率）、逐题得分与我的答案 / 正确答案 / 解析、本科历次考试得分率走势；
   - **作业学情报告**（手机端 `hwreport/student/studentReport` + `hwreport/question/getStuReportDetail`）：我的得分 / 得分率、班级平均分 / 最高分、提交时间、用时与班级平均用时、批改人，按题型分组的逐题对错色块（正确 / 半对 / 错误 / 未批，含「优」「评」角标），点「查看逐题详情」可看每题我的答案（含作答图片）、批改结果、得分与老师评语；作业不带 H5 参数时自动回退为考试式报告（各科成绩 + 逐题解析）。

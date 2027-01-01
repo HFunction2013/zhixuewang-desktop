@@ -332,18 +332,62 @@ async function ensureTrends() {
 /* ------------------------------------------------------------------ header & navigation */
 function renderHeader() {
   const user = state.user;
+  const childSelect = $('#childSelect');
   if (state.loggedIn && user) {
     $('#userChip').style.display = 'flex';
     $('#userName').textContent = user.name || '已登录';
     const parts = [user.school, user.gradeName, user.className].filter(Boolean);
     $('#userSchool').textContent = parts.join(' · ') || (user.role !== 'student' ? '非学生账号' : '');
     $('#userAvatar').textContent = (user.name || '学').slice(0, 1);
+    const children = Array.isArray(user.children) ? user.children.filter((c) => c && c.id) : [];
+    if (childSelect) {
+      if (user.role !== 'student' && children.length > 1) {
+        childSelect.innerHTML = children.map((c) => `<option value="${esc(c.id)}"${c.id === user.childId ? ' selected' : ''}>${esc(c.name || '孩子')}${c.className ? ' · ' + esc(c.className) : ''}</option>`).join('');
+        childSelect.value = user.childId || (children[0] && children[0].id) || '';
+        childSelect.classList.remove('hidden');
+      } else {
+        childSelect.classList.add('hidden');
+      }
+    }
     $('#refreshBtn').classList.remove('hidden');
     $('#logoutBtn').classList.remove('hidden');
   } else {
     $('#userChip').style.display = 'none';
+    if (childSelect) { childSelect.classList.add('hidden'); childSelect.innerHTML = ''; }
     $('#refreshBtn').classList.add('hidden');
     $('#logoutBtn').classList.add('hidden');
+  }
+}
+
+async function switchChild(childId) {
+  if (!childId || !state.user || childId === state.user.childId || state.loading) {
+    const sel0 = $('#childSelect');
+    if (sel0 && state.user) sel0.value = state.user.childId || '';
+    return;
+  }
+  const sel = $('#childSelect');
+  if (sel) sel.disabled = true;
+  try {
+    const res = await api('/api/child', { method: 'POST', body: { childId } });
+    state.user = (res && res.user) || Object.assign({}, state.user, { childId });
+    state.exams = null;
+    state.homeworks = null;
+    state.trends = null;
+    state.paperCache.clear();
+    state.studyCache.clear();
+    state.studyPaperCache.clear();
+    state.hwDetailCache.clear();
+    state.studyReport = null;
+    state.hwError = '';
+    renderHeader();
+    toast(`已切换到 ${state.user.name || '所选孩子'}`, 'success');
+    await loadData(true);
+  } catch (e) {
+    if (sel && state.user) sel.value = state.user.childId || '';
+    if (e.auth) { showLogin('登录状态已失效，请重新登录'); return; }
+    toast('切换孩子失败：' + e.message, 'error', 4500);
+  } finally {
+    if (sel) sel.disabled = false;
   }
 }
 
@@ -1254,6 +1298,7 @@ function bindEvents() {
 
   $('#refreshBtn').addEventListener('click', () => loadData(true));
   $('#logoutBtn').addEventListener('click', doLogout);
+  $('#childSelect').addEventListener('change', (ev) => switchChild(ev.target.value));
 
   $('#passwordLoginBtn').addEventListener('click', doPasswordLogin);
   $('#loginPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') doPasswordLogin(); });

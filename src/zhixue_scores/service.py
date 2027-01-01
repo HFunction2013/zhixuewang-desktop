@@ -202,7 +202,25 @@ def normalize_report_detail(detail: dict[str, Any]) -> dict[str, Any]:
         else:
             subjects.append(entry)
 
-    # Mobile WholeExamInfo carries the exam total directly on the object.
+    # Mobile WholeExamInfo carries the exam total directly on the object; the 学情报告 H5
+    # ``getReportMain`` wraps it in ``totalScore`` ({userScore, standardScore}).
+    if total is None and isinstance(detail.get("totalScore"), dict):
+        ts = detail["totalScore"]
+        top_score = _to_number(_first(ts, "userScore", "score"))
+        top_full = _to_number(_first(ts, "standardScore", "fullScore"))
+        if top_score is not None or top_full is not None:
+            total = {
+                "paperId": "",
+                "subject": "总分",
+                "code": "99",
+                "score": top_score,
+                "standardScore": top_full,
+                "rate": _rate(top_score, top_full),
+                "classRank": None,
+                "gradeRank": None,
+                "percentile": None,
+                "raw": ts,
+            }
     if total is None:
         top_score = _to_number(detail.get("score"))
         top_full = _to_number(detail.get("fullScore"))
@@ -621,6 +639,7 @@ class ZhixueService:
         self._hw_raw: dict[str, dict[str, Any]] = {}
         self._children_id_cache: str = ""
         self._student_id_cache: str = ""
+        self._child_synced: bool = False
         self._load_device()
         self._load_session()
         self._load_cache()
@@ -736,6 +755,7 @@ class ZhixueService:
         self._hw_raw = {}
         self._children_id_cache = ""
         self._student_id_cache = ""
+        self._child_synced = False
 
     def _build_profile(self, client: ZhixueClient, login_info: dict[str, Any], login_name: str) -> dict[str, Any]:
         role = str(login_info.get("role") or "student").strip().lower() or "student"
@@ -859,6 +879,83 @@ class ZhixueService:
             self._reset_state()
             self._children_id_cache = str(user.get("childId") or "")
             self._student_id_cache = str(user.get("studentId") or "")
+            self._child_synced = True
+            self._save_session()
+            self._clear_cache_file()
+        return user
+
+    def _ensure_current_child(self, client: ZhixueClient) -> None:
+        """Make the server-side current child match the child selected in the UI.
+
+        A parent account only receives the data of the server's ``curChildId`` (``childrenId``
+        parameters are ignored), so after restoring a saved session the server-side child may
+        still be an older selection.
+        """
+        user = self.user or {}
+        child_id = str(user.get("childId") or "")
+        if str(user.get("role") or "student") == "student" or not child_id:
+            return
+        with self._lock:
+            if self._child_synced:
+                return
+        switch = getattr(client, "switch_child", None)
+        if not callable(switch):
+            with self._lock:
+                self._child_synced = True
+            return
+        try:
+            info = client.get_user_info()
+        except AuthError:
+            raise
+        except ZhixueError:
+            info = {}
+        cur = str(_first(info, "curChildId", "childId", default="") or "")
+        if cur != child_id:
+            info = switch(child_id) or {}
+            cur = str(_first(info, "curChildId", "childId", default="") or child_id)
+        with self._lock:
+            self._child_synced = True
+            if cur:
+                self._children_id_cache = cur
+
+    def select_child(self, child_id: str) -> dict[str, Any]:
+        """Switch the current child of a parent account and drop every cached child data set."""
+        child_id = str(child_id or "").strip()
+        with self._lock:
+            user = dict(self.user or {})
+            children = [dict(c) for c in (user.get("children") or []) if isinstance(c, dict)]
+        if not user:
+            raise AuthError("请先登录")
+        child = next((c for c in children if str(c.get("id") or "") == child_id), None)
+        if child is None:
+            raise ZhixueError("未找到该孩子账号")
+        if str(user.get("role") or "student") == "student":
+            raise ZhixueError("学生账号无需切换孩子")
+        client = self._require_client()
+        switch = getattr(client, "switch_child", None)
+        if callable(switch):
+            switch(child_id)
+        with self._lock:
+            user.update(
+                {
+                    "name": child.get("name") or user.get("name") or "",
+                    "school": child.get("school") or "",
+                    "className": child.get("className") or "",
+                    "gradeName": child.get("gradeName") or "",
+                    "childId": child_id,
+                }
+            )
+            self.user = user
+            self._children_id_cache = child_id
+            self._student_id_cache = ""
+            self._child_synced = True
+            self._exams = None
+            self._homeworks = None
+            self._papers = {}
+            self._study_reports = {}
+            self._study_papers = {}
+            self._analysis_cache = {}
+            self._hw_raw = {}
             self._save_session()
             self._clear_cache_file()
         return user
@@ -922,8 +1019,44 @@ class ZhixueService:
         return self._student_id(client)
 
     # ------------------------------------------------------------------ list loading
+    def _find_cached_item(self, exam_id: str) -> Optional[dict[str, Any]]:
+        with self._lock:
+            for bucket in (self._exams, self._homeworks):
+                for item in (bucket or {}).get("items") or []:
+                    if isinstance(item, dict) and str(item.get("id") or "") == str(exam_id):
+                        return item
+        return None
+
+    def _enrich_detail_meta(self, exam_id: str, detail: dict[str, Any]) -> dict[str, Any]:
+        """Fill examName / examType from the cached list (the H5 report lacks them)."""
+        if detail.get("examName") and detail.get("examType"):
+            return detail
+        item = self._find_cached_item(exam_id)
+        if not item:
+            return detail
+        detail = dict(detail)
+        if not detail.get("examName"):
+            detail["examName"] = item.get("name") or ""
+        if not detail.get("examType"):
+            raw = item.get("raw") if isinstance(item.get("raw"), dict) else {}
+            detail["examType"] = item.get("typeName") or raw.get("examType") or ""
+        return detail
+
     def _fetch_detail(self, client: ZhixueClient, exam_id: str) -> dict[str, Any]:
-        return client.get_report_main(exam_id, self._children_id(client))
+        """Report detail: prefer the 学情报告 H5 ``getReportMain`` which carries real scores."""
+        zxb = getattr(client, "get_zxb_report_main", None)
+        if callable(zxb):
+            try:
+                detail = zxb(exam_id)
+            except AuthError:
+                raise
+            except ZhixueError as exc:
+                self.log.info("zxbReport getReportMain unavailable for %s: %s", exam_id, exc)
+                detail = {}
+            if isinstance(detail, dict) and detail:
+                return self._enrich_detail_meta(exam_id, detail)
+        detail = client.get_report_main(exam_id, self._children_id(client))
+        return self._enrich_detail_meta(exam_id, detail) if isinstance(detail, dict) else detail
 
     def _mobile_homework_params(self, client: ZhixueClient, raw: dict[str, Any]) -> dict[str, str]:
         """Parameters expected by the app's homework report H5 endpoints."""
@@ -1056,14 +1189,30 @@ class ZhixueService:
         report_type = "exam" if kind == "exam" else "homework"
         source = "mobile"
         last_error: Optional[ZhixueError] = None
-        try:
-            raw_rows = client.get_all_reports(report_type, children_id=self._children_id(client))
-        except AuthError:
-            raise
-        except ZhixueError as exc:
-            self.log.warning("mobile %s list failed: %s", report_type, exc)
-            last_error = exc
-            raw_rows = []
+        self._ensure_current_child(client)
+        raw_rows: list[dict[str, Any]] = []
+        zxb_list = getattr(client, "get_zxb_all_reports", None)
+        zxb_ok = False
+        if callable(zxb_list):
+            try:
+                zxb_rows = zxb_list(report_type)
+                raw_rows = [row for row in (zxb_rows or []) if isinstance(row, dict)]
+                zxb_ok = True
+            except AuthError:
+                raise
+            except ZhixueError as exc:
+                self.log.warning("zxbReport %s list failed: %s", report_type, exc)
+                last_error = exc
+        if not zxb_ok:
+            try:
+                raw_rows = client.get_all_reports(report_type, children_id=self._children_id(client))
+                last_error = None
+            except AuthError:
+                raise
+            except ZhixueError as exc:
+                self.log.warning("mobile %s list failed: %s", report_type, exc)
+                last_error = exc
+                raw_rows = []
 
         if kind == "homework":
             # The app's homework H5 APIs carry the ids (hwId/classId/stuHwId) needed for the
@@ -1129,6 +1278,11 @@ class ZhixueService:
                 item["subjectCount"] = len(item["subjects"])
                 if not item["subject"] and len(item["subjects"]) == 1:
                     item["subject"] = item["subjects"][0]["subject"]
+                if not norm["subjects"] and item["score"] == 0 and item.get("standardScore") in (None, 0):
+                    # Report not published yet (the list row carries placeholder 0/0 scores).
+                    item["score"] = None
+                    item["standardScore"] = None
+                    item["rate"] = None
             except AuthError:
                 item["error"] = "登录状态已失效，请重新登录"
             except ZhixueError as exc:
@@ -1302,7 +1456,7 @@ class ZhixueService:
         client = self._require_client()
         raw = self._find_hw_raw(hw_id, item)
         if not isinstance(raw, dict):
-            raise ZhixueError("未找到该作业，请刷新作业列表后重试")
+            raise ZhixueError("该作业暂无逐题详情（报告尚未发布或该作业类型不支持）")
         params = self._mobile_homework_params(client, raw)
         if not (params["hwId"] and (params["classId"] or params["stuHwId"])):
             raise ZhixueError("该作业暂不支持逐题详情")

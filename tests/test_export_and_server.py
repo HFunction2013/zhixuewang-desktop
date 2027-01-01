@@ -159,3 +159,30 @@ def test_server_login_captcha_and_password_flow(running_server, monkeypatch):
     assert service.status()["loggedIn"] is True
     html = urllib.request.urlopen(base + "/", timeout=10).read().decode("utf-8")
     assert 'id="loginCaptchaImg"' in html and 'id="loginCaptcha"' in html
+
+
+def test_server_switch_child(running_server):
+    service, base = running_server
+    service.user = {
+        "role": "parent", "name": "小明", "username": "tester", "school": "测试中学",
+        "gradeName": "初中", "className": "初三(1)班", "childId": "s1", "studentId": "",
+        "children": [
+            {"id": "s1", "name": "小明", "className": "初三(1)班", "gradeName": "初中", "school": "测试中学"},
+            {"id": "s2", "name": "小红", "className": "高一(2)班", "gradeName": "高中", "school": "测试中学"},
+        ],
+    }
+    switched = []
+    service.client.switch_child = lambda child_id, wait_timeout=12.0: switched.append(child_id) or {"curChildId": child_id}
+    res = get_json(base + "/api/child", method="POST", payload={"childId": "s2"})
+    assert res["ok"] is True
+    assert switched == ["s2"]
+    assert res["data"]["user"]["childId"] == "s2" and res["data"]["user"]["name"] == "小红"
+    assert service.user["className"] == "高一(2)班"
+    try:
+        get_json(base + "/api/child", method="POST", payload={"childId": ""})
+        raise AssertionError("expected 400")
+    except urllib.error.HTTPError as exc:
+        body = json.loads(exc.read().decode("utf-8"))
+        assert exc.code == 400 and "childId" in body["error"]
+    html = urllib.request.urlopen(base + "/", timeout=10).read().decode("utf-8")
+    assert 'id="childSelect"' in html

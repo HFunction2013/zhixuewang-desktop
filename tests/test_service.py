@@ -627,3 +627,137 @@ def test_homeworks_empty_when_h5_list_answers_zero(tmp_path):
     result = service.get_homeworks()
     assert result["items"] == []
     assert result["source"] == "mobile_hw"
+
+
+# --------------------------------------------------------------------------- zxbReport (学情报告 H5)
+class ZxbClient(FakeClient):
+    """FakeClient with the 学情报告 H5 endpoints used by newer clients."""
+
+    def __init__(self):
+        super().__init__()
+        self.zxb_rows = {
+            "exam": [
+                {"examId": "z1", "examName": "期中素养调查", "examCreateDateTime": 1792252800000,
+                 "examType": "midtermExam", "score": 0.0, "standardTotalScore": 0}
+            ],
+            "homework": [],
+        }
+        self.zxb_detail = {
+            "title": "学情报告",
+            "paperList": [
+                {"paperId": "zp1", "subjectName": "语文", "subjectCode": "01", "userScore": 97.5, "standardScore": 120},
+                {"paperId": "zp2", "subjectName": "数学", "subjectCode": "02", "userScore": 103, "standardScore": 120},
+            ],
+            "totalScore": {"examId": "z1", "examName": "期中素养调查", "userScore": 743.7, "standardScore": 860, "title": "总分"},
+        }
+        self.switched = []
+
+    def get_zxb_academic_years(self):
+        self.calls.append(("get_zxb_academic_years",))
+        return [{"name": "2026-2027学年", "beginTime": "1785168000000", "endTime": "1801756799000"}]
+
+    def get_zxb_all_reports(self, report_type="exam", subject_code="", exam_name="", page_size=20, max_pages=40):
+        self.calls.append(("get_zxb_all_reports", report_type))
+        return list(self.zxb_rows.get(report_type, []))
+
+    def get_zxb_report_main(self, exam_id):
+        self.calls.append(("get_zxb_report_main", exam_id))
+        if exam_id == "z1":
+            return dict(self.zxb_detail)
+        return {}
+
+    def switch_child(self, child_id, wait_timeout=12.0):
+        self.calls.append(("switch_child", child_id))
+        self.switched.append(child_id)
+        return {"curChildId": child_id}
+
+
+def parent_user():
+    user = student_user()
+    user.update(
+        {
+            "role": "parent", "name": "小明", "childId": "s1", "studentId": "",
+            "school": "测试中学", "className": "初三(1)班", "gradeName": "初中",
+            "children": [
+                {"id": "s1", "name": "小明", "className": "初三(1)班", "gradeName": "初中", "school": "测试中学"},
+                {"id": "s2", "name": "小红", "className": "高一(2)班", "gradeName": "高中", "school": "测试中学"},
+            ],
+        }
+    )
+    return user
+
+
+def test_zxb_list_and_report_main_preferred(tmp_path):
+    client = ZxbClient()
+    service = make_service(tmp_path, client, parent_user())
+    service._child_synced = True
+    exams = service.get_exams()["items"]
+    assert [e["id"] for e in exams] == ["z1"]
+    assert ("get_zxb_all_reports", "exam") in client.calls
+    assert ("get_all_reports", "exam", "s1") not in client.calls
+    assert ("get_zxb_report_main", "z1") in client.calls
+    exam = exams[0]
+    assert exam["score"] == 743.7 and exam["standardScore"] == 860
+    assert [s["subject"] for s in exam["subjects"]] == ["语文", "数学"]
+    assert exam["subjects"][0]["score"] == 97.5 and exam["subjects"][0]["standardScore"] == 120
+    assert exam["name"] == "期中素养调查" and exam["typeName"] == "midtermExam"
+
+
+def test_zxb_homework_placeholder_scores_shown_empty(tmp_path):
+    client = ZxbClient()
+    client.zxb_rows["homework"] = [
+        {"examId": "zh1", "examName": "数学测试-20261116", "examCreateDateTime": 1794758400000,
+         "examType": "limitedTimeWork", "score": 0.0, "standardTotalScore": 0, "hasExamReport": False}
+    ]
+    client.details["zh1"] = {}
+    service = make_service(tmp_path, client, parent_user())
+    service._child_synced = True
+    homeworks = service.get_homeworks()["items"]
+    assert [h["id"] for h in homeworks] == ["zh1"]
+    assert homeworks[0]["name"] == "数学测试-20261116"
+    assert homeworks[0]["score"] is None and homeworks[0]["standardScore"] is None
+    with pytest.raises(ZhixueError):
+        service.get_homework_detail("zh1")
+
+
+def test_zxb_report_main_empty_falls_back_to_old_detail(tmp_path):
+    client = ZxbClient()
+    client.zxb_rows["exam"] = [{"examId": "e3", "examName": "单元测验", "examCreateDateTime": 1792000000000}]
+    service = make_service(tmp_path, client, parent_user())
+    service._child_synced = True
+    exams = service.get_exams()["items"]
+    assert exams[0]["score"] == 150 and exams[0]["standardScore"] == 200
+    assert ("get_zxb_report_main", "e3") in client.calls
+    assert ("get_report_main", "e3") in client.calls
+
+
+def test_select_child_switches_and_clears_cache(tmp_path):
+    client = ZxbClient()
+    service = make_service(tmp_path, client, parent_user())
+    service._child_synced = True
+    service.get_exams()
+    assert service._exams is not None
+    user = service.select_child("s2")
+    assert client.switched == ["s2"]
+    assert user["childId"] == "s2" and user["name"] == "小红"
+    assert user["className"] == "高一(2)班"
+    assert service.user["childId"] == "s2"
+    assert service._exams is None and service._homeworks is None
+    service.get_exams()
+    assert client.calls.count(("get_zxb_all_reports", "exam")) == 2
+    with pytest.raises(ZhixueError):
+        service.select_child("unknown")
+
+
+def test_ensure_current_child_switches_when_server_differs(tmp_path):
+    client = ZxbClient()
+    client.get_user_info = lambda: {"curChildId": "s1"}
+    service = make_service(tmp_path, client, parent_user())
+    service.user = dict(service.user, childId="s2")
+    service._child_synced = False
+    service.get_exams()
+    assert client.switched == ["s2"]
+    assert service._child_synced is True
+    # Only once per service instance.
+    service.get_exams(force=True)
+    assert client.switched == ["s2"]
