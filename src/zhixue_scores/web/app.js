@@ -23,6 +23,7 @@ const state = {
   studyCache: new Map(),
   studyPaperCache: new Map(),
   hwDetailCache: new Map(),
+  compPolishTab: 'suggestion',
 };
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -713,12 +714,13 @@ function openExamDrawer(exam) {
 function openHomeworkDrawer(hw) {
   const subjects = hw.subjects || [];
   const isParentReport = hw.source === 'parent_report';
+  const isComposition = !!hw.isComposition;
   let html = '';
   if (hw.error) html += `<div class="warn-box">部分数据获取失败：${esc(hw.error)}</div>`;
   if (isParentReport && hw.score == null && !subjects.length) {
     html += `
       <div class="detail-hero">
-        <div class="detail-metric"><div class="label">报告类型</div><div class="value" style="font-size:20px">作业报告</div></div>
+        <div class="detail-metric"><div class="label">报告类型</div><div class="value" style="font-size:20px">${isComposition ? 'AI 作文报告' : '作业报告'}</div></div>
         <div class="detail-metric"><div class="label">科目</div><div class="value" style="font-size:20px">${esc(hw.subject || '—')}</div></div>
       </div>`;
     const meta = [];
@@ -726,8 +728,10 @@ function openHomeworkDrawer(hw) {
     if (hw.date) meta.push('日期：' + hw.date);
     if (meta.length) html += `<div class="cell-sub">${esc(meta.join('　'))}</div>`;
     html += '<div class="section-title">作业报告</div>';
-    html += '<div class="info-box">该作业来自手机端「学情报告 → 作业报告」，点击下方按钮查看掌握度、知识点与逐题详情</div>';
-    html += '<div class="drawer-actions"><button class="btn primary" data-open-study="1">查看作业报告 →</button></div>';
+    html += isComposition
+      ? '<div class="info-box">该作文来自手机端「学情报告 → 作文报告」，点击下方按钮查看得分等级、总评、全文润色、原文点评、全文建议与润色及原卷</div>'
+      : '<div class="info-box">该作业来自手机端「学情报告 → 作业报告」，点击下方按钮查看掌握度、知识点与逐题详情</div>';
+    html += `<div class="drawer-actions"><button class="btn primary" data-open-study="1">查看${isComposition ? '作文报告' : '作业报告'} →</button></div>`;
     state.drawerOwner = hw;
     openDrawer(hw.name, hw.date || '', html);
     return;
@@ -1055,9 +1059,169 @@ function fmtDuration(sec) {
   return m > 0 ? `${m}′${String(s).padStart(2, '0')}″` : `${s}″`;
 }
 
+function compNoteClass(label) {
+  const l = String(label || '');
+  if (['离题', '病句', '未满足要求', '负向标题', '负向段评', '负向选材'].some((k) => l.includes(k))) return 'warn';
+  if (['佳句', '好词', '满足要求', '正向标题', '正向段评', '正向选材'].some((k) => l.includes(k))) return 'good';
+  return 'gray';
+}
+
+function renderCompSuggestions(sections) {
+  if (!sections || !sections.length) return '<div class="info-box">暂无全文建议</div>';
+  return sections.map((sec) => {
+    const pairs = sec.pairs || [];
+    const lines = [];
+    if (sec.subTitle) {
+      lines.push(`<div class="comp-sugg-line"><b class="comp-sugg-subtitle">${esc(sec.subTitle)}：</b>${esc(sec.comment || '')}</div>`);
+    } else if (sec.comment) {
+      lines.push(`<div class="comp-sugg-line"><span class="comp-lbl">点评：</span>${esc(sec.comment)}</div>`);
+    }
+    if (pairs.length) {
+      pairs.forEach((p) => {
+        if (p.suggestion) lines.push(`<div class="comp-sugg-line"><span class="comp-lbl">建议：</span>${esc(p.suggestion)}</div>`);
+        if (p.instance) lines.push(`<div class="comp-sugg-line"><span class="comp-lbl">示例：</span>${esc(p.instance)}</div>`);
+      });
+    } else {
+      if (sec.suggestion) lines.push(`<div class="comp-sugg-line"><span class="comp-lbl">建议：</span>${esc(sec.suggestion)}</div>`);
+      if (sec.examples && sec.examples.length) lines.push(`<div class="comp-sugg-line"><span class="comp-lbl">示例：</span>${sec.examples.map(esc).join('　')}</div>`);
+    }
+    return `
+      <div class="comp-sugg-card">
+        <div class="comp-sugg-left"><span class="tag ${sec.key === 'center' ? 'good' : 'gray'}">${esc(sec.title || '')}</span></div>
+        <div class="comp-sugg-right">${lines.join('') || '<span class="score-muted">—</span>'}</div>
+      </div>`;
+  }).join('');
+}
+
+function renderCompPolish(paragraphs) {
+  const items = (paragraphs || []).filter((p) => (p.original || p.polished));
+  if (!items.length) return '<div class="info-box">暂无全文润色内容</div>';
+  return items.map((p, i) => {
+    const changes = p.changes || [];
+    const changeText = changes.length
+      ? `<div class="comp-changes">${changes.map((c) => `<span class="comp-change">${esc(c.from || '∅')} → ${esc(c.to || '∅')}</span>`).join('')}</div>`
+      : '';
+    if (p.changed) {
+      return `
+        <div class="comp-polish-card">
+          <div class="comp-polish-head">第 ${i + 1} 段 <span class="tag good">润色后</span></div>
+          <div class="comp-polish-cols">
+            <div><div class="comp-lbl">原文</div><div class="comp-text">${esc(p.original)}</div></div>
+            <div><div class="comp-lbl">润色后</div><div class="comp-text polished">${esc(p.polished)}</div></div>
+          </div>
+          ${changeText}
+        </div>`;
+    }
+    return `
+      <div class="comp-polish-card">
+        <div class="comp-polish-head">第 ${i + 1} 段 ${changes.length ? '<span class="tag gray">字词修改</span>' : ''}</div>
+        <div class="comp-text">${esc(p.original)}</div>
+        ${changeText}
+      </div>`;
+  }).join('');
+}
+
+function renderCompAnnotations(comp) {
+  const annotations = comp.annotations || [];
+  let html = '';
+  if (!annotations.length) {
+    html += '<div class="info-box">暂无原文点评</div>';
+  } else {
+    html += annotations.map((a) => {
+      const notes = (a.notes || []).map((n) => `
+        <div class="comp-note">
+          ${a.special ? '' : `<div class="comp-note-head"><span class="tag ${compNoteClass(n.label)}">${esc(n.label || '点评')}</span></div>`}
+          <div class="comp-note-text">${esc(n.comment || n.fullComment || '')}</div>
+          ${n.suggestion ? `<div class="comp-note-sugg"><span class="comp-lbl">建议：</span>${esc(n.suggestion)}</div>` : ''}
+        </div>`).join('');
+      if (a.special) {
+        return `<div class="comp-anno-card is-special"><div class="comp-anno-label">${esc(a.label || '点评')}</div>${notes}</div>`;
+      }
+      return `<div class="comp-anno-card"><blockquote class="comp-anno-quote">${esc(a.fragment || '')}</blockquote>${notes}</div>`;
+    }).join('');
+  }
+  const corrections = comp.corrections || [];
+  if (corrections.length) {
+    html += `
+      <div class="card comp-section">
+        <div class="card-head"><h3>字词修改</h3><span class="card-note">共 ${corrections.length} 处</span></div>
+        <div class="comp-changes">${corrections.map((c) => `<span class="comp-change">${esc(c.from || '∅')} → ${esc(c.to || '∅')}</span>`).join('')}</div>
+      </div>`;
+  }
+  return html;
+}
+
+/* AI 作文报告（手机端 作文 - 报告详情，家长端 htmHwReport findStuReport） */
+function renderCompositionStudy(report, comp) {
+  const box = $('#studyContent');
+  $('#studyHint').textContent = [report.subject || '语文', 'AI 作文报告'].filter(Boolean).join(' · ');
+  const hasScore = comp.showScore !== false && comp.score !== null && comp.score !== undefined;
+  let html = `
+    <div class="study-hero comp-hero">
+      <div>
+        <div class="study-hero-kicker">作文 · 报告详情</div>
+        <div class="study-hero-title">${esc(comp.title || report.title || '')}</div>
+        <div class="study-hero-sub">${esc([comp.studentName, comp.className, report.date].filter(Boolean).join(' · '))}</div>
+      </div>
+      <div class="study-hero-score comp-score-wrap">
+        ${comp.level ? `<div class="comp-level">${esc(comp.level)}</div>` : ''}
+        ${hasScore
+          ? `<div class="study-total">${fmtNum(comp.score)}<small> / ${fmtNum(comp.standardScore)}分</small></div>
+             <div class="study-rate">得分率 ${fmtRate(comp.rate)}</div>`
+          : `<div class="study-total">${esc(comp.level || '—')}</div>`}
+      </div>
+    </div>
+    <div class="comp-tabs">
+      <button class="comp-tab active" data-comp-scroll="compSummary">总评</button>
+      <button class="comp-tab" data-comp-scroll="compPolish">全文润色</button>
+      <button class="comp-tab" data-comp-scroll="compOrigin">原文点评</button>
+    </div>`;
+
+  html += `
+    <div class="card comp-section" id="compSummary">
+      <div class="card-head"><h3>总评</h3>${comp.level ? `<span class="card-note">${esc(comp.level)} · ${fmtNum(comp.score)}/${fmtNum(comp.standardScore)}分</span>` : ''}</div>
+      ${comp.totalComment ? `<div class="comp-total-comment">${esc(comp.totalComment)}</div>` : '<div class="info-box">暂无总评</div>'}
+      ${(comp.dimensions || []).length ? `<div class="comp-dim-list">${comp.dimensions.map((d) => `
+        <details class="comp-dim">
+          <summary><span>${esc(d.name)}</span><b>${fmtNum(d.score)} 分</b></summary>
+          <div class="comp-dim-text">${esc(d.comment || '')}</div>
+        </details>`).join('')}</div>` : ''}
+      ${comp.totalSuggestion ? `<div class="study-tips comp-teacher-tips"><b>寄语：</b>${esc(comp.totalSuggestion)}</div>` : ''}
+    </div>`;
+
+  html += `
+    <div class="card comp-section" id="compPolish">
+      <div class="card-head">
+        <h3>全文建议与润色</h3>
+        <div class="comp-toggle">
+          <button class="comp-toggle-btn ${state.compPolishTab !== 'polish' ? 'active' : ''}" data-comp-polish="suggestion">建议</button>
+          <button class="comp-toggle-btn ${state.compPolishTab === 'polish' ? 'active' : ''}" data-comp-polish="polish">润色</button>
+        </div>
+      </div>
+      ${state.compPolishTab === 'polish' ? renderCompPolish(comp.polishParagraphs) : renderCompSuggestions(comp.suggestionSections)}
+    </div>`;
+
+  html += `
+    <div class="card comp-section" id="compOrigin">
+      <div class="card-head"><h3>原文点评</h3><span class="card-note">共 ${(comp.annotations || []).length} 处点评</span></div>
+      ${renderCompAnnotations(comp)}
+    </div>`;
+
+  const images = comp.originalImages || [];
+  html += `
+    <div class="comp-footer">
+      <button class="btn primary comp-origin-btn" data-comp-origin="1" ${images.length ? '' : 'disabled'}>查看原卷${images.length ? `（${images.length} 页）` : ''}</button>
+    </div>`;
+  box.innerHTML = html;
+}
+
 /* 作业学情报告：数据来自手机端 hwreport/student/studentReport */
 function renderHomeworkStudy(report) {
   const box = $('#studyContent');
+  if (report.compositionReport) {
+    renderCompositionStudy(report, report.compositionReport);
+    return;
+  }
   const total = report.total || {};
   const stats = report.stats || {};
   const groups = report.groups || [];
@@ -1411,6 +1575,30 @@ function bindEvents() {
   });
   $('#studyRefreshBtn').addEventListener('click', () => ensureStudyReport(true));
   $('#studyContent').addEventListener('click', (ev) => {
+    const compScroll = ev.target.closest('[data-comp-scroll]');
+    if (compScroll) {
+      const target = document.getElementById(compScroll.dataset.compScroll);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      $$('.comp-tab').forEach((b) => b.classList.toggle('active', b === compScroll));
+      return;
+    }
+    const compPolish = ev.target.closest('[data-comp-polish]');
+    if (compPolish) {
+      state.compPolishTab = compPolish.dataset.compPolish === 'polish' ? 'polish' : 'suggestion';
+      renderStudy();
+      const target = document.getElementById('compPolish');
+      if (target) target.scrollIntoView({ block: 'start' });
+      return;
+    }
+    const compOrigin = ev.target.closest('[data-comp-origin]');
+    if (compOrigin) {
+      const rep = state.studyReport;
+      const comp = rep && rep.compositionReport;
+      const images = (comp && comp.originalImages) || [];
+      if (images.length) openModal('作文原卷', renderGallery(images));
+      else toast('暂无原卷图片', 'error');
+      return;
+    }
     const hwDetailBtn = ev.target.closest('[data-hw-detail]');
     if (hwDetailBtn) { openHomeworkDetailModal(); return; }
     const btn = ev.target.closest('[data-study-paper]');

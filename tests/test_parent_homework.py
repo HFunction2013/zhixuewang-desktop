@@ -44,7 +44,7 @@ class ParentHomeworkClient:
         return "stoken-" + student_id
 
     def get_homework_report_subjects(self, student_id, school_id, student_token=""):
-        return [{"code": "05", "name": "物理"}, {"code": "02", "name": "数学"}]
+        return [{"code": "05", "name": "物理"}, {"code": "02", "name": "数学"}, {"code": "01", "name": "语文"}]
 
     def get_zxb_academic_years(self):
         return [{"name": "2026-2027", "beginTime": "1786636800000", "endTime": "1801756799000"}]
@@ -212,3 +212,146 @@ def test_parent_homework_endpoints_through_server(parent_server):
 
     detail = get_json(parent_server + "/api/homework-detail?examId=hw-phy")["data"]
     assert detail["topics"][0]["title"] == "1"
+
+
+class CompositionHomeworkClient(ParentHomeworkClient):
+    def get_homework_report_page(self, student_id, school_id, start_school_year="", end_school_year="",
+                                 cur_page=1, page_size=20, subject_code="", home_work_name=""):
+        if cur_page != 1:
+            return []
+        return [
+            {
+                "homeworkId": "hw-comp", "homeworkName": "命题作文专题：审题、立意、结构训练",
+                "generateTime": "2026-12-30", "subjectCode": "01", "hwType": 102, "typeName": "作业",
+                "hwQueryType": "ai_hw_composition", "isPyjCnComposition": True,
+            }
+        ]
+
+    def get_homework_report_info(self, student_id, school_id, homework_id, student_token=""):
+        return {
+            "title": "命题作文专题：审题、立意、结构训练", "clazzId": "cls1",
+            "myMasterRate": "84", "description": "",
+        }
+
+    def get_homework_report_detail(self, student_id, school_id, homework_id, student_token=""):
+        return {
+            "score": 42.0, "scoreRate": 84.0,
+            "userHomeworkTopicDetailList": [
+                {"questionId": "q1", "topicNo": "1", "questionType": "作文", "studentScore": 42.0,
+                 "topicDTO": {"categoryName": "作文", "topicContent": "<p>题目</p>"}},
+            ],
+        }
+
+    def get_ai_composition_topic(self, student_id, school_id, homework_id, clazz_id=""):
+        assert clazz_id == "cls1"
+        return {"ppyt": True, "compositionTopicInfoList": [{"topicId": "topic1"}]}
+
+    def get_cn_composition_report(self, exam_id, clazz_id, topic_id):
+        assert (exam_id, clazz_id, topic_id) == ("hw-comp", "cls1", "topic1")
+        return {
+            "businessId": "hw-comp", "businessName": "命题作文专题：审题、立意、结构训练",
+            "topicId": "topic1", "score": 42.0, "standScore": 50.0, "level": "二类", "scoreRate": 0.84,
+            "student": {
+                "studentName": "韩赋", "score": 42.0, "standardScore": 50.0, "scoreRate": 0.84,
+                "scoreGrade": 2, "cutImageAnswer": json.dumps(["https://img/1.jpg", "https://img/2.jpg"]),
+            },
+            "school": {"grade": {"phaseCode": "04", "gradeName": "八年级", "clazz": {"clazzName": "8班"}}},
+            "ppytSelfAnalysis": {
+                "protocolVersion": "v2",
+                "article": {"paragraphs": [{"id": 0, "content": "值得"}, {"id": 1, "content": "第一段甲。"}]},
+                "overallResult": {
+                    "totalComment": "文章围绕“值得”这一核心展开论述。",
+                    "totalSuggestion": "继续加油！",
+                    "writeComment": [{"name": "中心", "score": 4, "comment": "立意较好"}],
+                },
+                "overallSuggestion": {
+                    "center": {"title": "扣题-中心明确", "comment": "中心明确", "suggestionAndInstances": []},
+                    "header": {"comment": "开头不错", "suggestion": "建议补充过渡句",
+                               "top2Instances": [], "suggestionAndInstances": []},
+                },
+                "contextPolish": [
+                    {"oriPara": "第一段甲。", "oriBeg": 0, "oriEnd": 5,
+                     "polishResults": [{"from": "甲", "to": None, "operation": "replace"}]},
+                    {"oriPara": "第二段。", "oriBeg": 5, "oriEnd": 9, "polishResults": []},
+                    {"polishPara": "第一段乙。", "polishBeg": 0, "polishEnd": 5,
+                     "polishResults": [{"from": None, "to": "乙", "operation": "replace"}]},
+                    {"polishPara": "第二段。", "polishBeg": 5, "polishEnd": 9, "polishResults": []},
+                ],
+                "fragmentCommentList": [
+                    {"graphIndex": 1, "wordInGraphIndex": 0, "fragmentContent": "第一段甲。", "commentDetailList": [
+                        {"labelCode": "开头", "comment": "开篇点题", "suggestion": ""},
+                        {"labelCode": "佳句", "comment": "对比论证严密", "briefComment": "对比严密", "suggestion": ""},
+                    ]},
+                ],
+                "wordsCorrectResultList": [{"from": "甲", "to": "乙", "type": "replace"}],
+            },
+        }
+
+
+def make_composition_service(tmp_path, client_cls=CompositionHomeworkClient):
+    service = ZhixueService(tmp_path)
+    service.client = client_cls()
+    service.user = PARENT_USER
+    return service
+
+
+def test_composition_homework_list_flags_and_report(tmp_path):
+    service = make_composition_service(tmp_path)
+    res = service.get_homeworks()
+    assert res["source"] == "parent_report"
+    item = res["items"][0]
+    assert item["isComposition"] is True and item["subject"] == "语文"
+
+    report = service.get_study_report("hw-comp", "homework")
+    assert report["compositionError"] == ""
+    assert report["total"] == {"title": "得分", "score": 42.0, "standardScore": 50.0, "rate": 84.0}
+    assert report["masteryRate"] == 84.0
+    comp = report["compositionReport"]
+    assert comp["studentName"] == "韩赋" and comp["className"] == "八年级 8班"
+    assert comp["score"] == 42.0 and comp["standardScore"] == 50.0 and comp["rate"] == 84.0
+    assert comp["level"] == "二类"
+    assert comp["totalComment"] == "文章围绕“值得”这一核心展开论述。"
+    assert comp["totalSuggestion"] == "继续加油！"
+    assert comp["dimensions"] == [{"name": "中心", "score": 4.0, "comment": "立意较好"}]
+    assert [s["key"] for s in comp["suggestionSections"]] == ["center", "header"]
+    assert comp["suggestionSections"][0]["subTitle"] == "扣题-中心明确"
+    assert comp["suggestionSections"][1]["suggestion"] == "补充过渡句"
+    assert len(comp["polishParagraphs"]) == 2
+    first, second = comp["polishParagraphs"]
+    assert first["original"] == "第一段甲。" and first["polished"] == "第一段乙。"
+    assert first["changed"] is True and first["changes"] == [{"from": "甲", "to": "乙", "operation": "replace"}]
+    assert second["changed"] is False
+    assert len(comp["annotations"]) == 2
+    assert comp["annotations"][0]["special"] is True and comp["annotations"][0]["label"] == "开头"
+    assert comp["annotations"][1]["fragment"] == "第一段甲。"
+    assert comp["annotations"][1]["notes"][0]["brief"] == "对比严密"
+    assert comp["annotations"][1]["notes"][0]["label"] == "佳句"
+    assert comp["corrections"] == [{"from": "甲", "to": "乙", "type": "replace"}]
+    assert comp["originalImages"] == ["https://img/1.jpg", "https://img/2.jpg"]
+
+
+def test_composition_report_failure_keeps_base_report(tmp_path):
+    from zhixue_scores.api_client import ZhixueError
+
+    class FailingCompClient(CompositionHomeworkClient):
+        def get_cn_composition_report(self, exam_id, clazz_id, topic_id):
+            raise ZhixueError("作文报告暂未生成")
+
+    service = make_composition_service(tmp_path, FailingCompClient)
+    service.get_homeworks()
+    report = service.get_study_report("hw-comp", "homework")
+    assert report["compositionReport"] is None
+    assert report["compositionError"] == "作文报告暂未生成"
+    assert report["total"]["score"] == 42.0
+
+
+def test_composition_report_endpoint(tmp_path):
+    service = make_composition_service(tmp_path)
+    server, port = start_server(service, 0)
+    try:
+        base = f"http://127.0.0.1:{port}"
+        report = get_json(base + "/api/study-report?examId=hw-comp&reportType=homework")["data"]
+        assert report["compositionReport"]["level"] == "二类"
+        assert report["compositionReport"]["polishParagraphs"][0]["changes"][0]["to"] == "乙"
+    finally:
+        server.shutdown()

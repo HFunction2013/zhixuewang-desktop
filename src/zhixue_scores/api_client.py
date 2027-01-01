@@ -1038,6 +1038,39 @@ class ZhixueClient:
         result = payload.get("result")
         return result if isinstance(result, dict) else {}
 
+    def get_ai_composition_topic(
+        self, student_id: str, school_id: str, homework_id: str, clazz_id: str = ""
+    ) -> dict[str, Any]:
+        """AI composition topic info of a composition homework (parent H5 评批一体)."""
+        if not homework_id:
+            return {}
+        payload = self._h5_request(
+            "GET",
+            PARENT_REPORT_BASE_URL + "/api-parentReport/migrate/homework/getAiCompositionTopic",
+            params={
+                "studentId": student_id,
+                "schoolId": school_id,
+                "examId": homework_id,
+                "clazzId": clazz_id,
+            },
+            include_origin_key=True,
+        )
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def get_cn_composition_report(self, exam_id: str, clazz_id: str, topic_id: str) -> dict[str, Any]:
+        """Chinese composition AI report (总评/全文润色/原文点评) for one homework topic."""
+        if not exam_id or not topic_id:
+            return {}
+        payload = self._h5_request(
+            "GET",
+            PARENT_REPORT_BASE_URL + "/api-parentReport/migrate/homework/findStuReport",
+            params={"examId": exam_id, "clazzId": clazz_id, "topicId": topic_id},
+            include_origin_key=True,
+        )
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
     # ------------------------------------------------------------------ homework H5 endpoints (mhw.zhixue.com)
     def _mobile_headers(self) -> dict[str, str]:
         if not self.token:

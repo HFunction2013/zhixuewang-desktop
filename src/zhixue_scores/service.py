@@ -172,6 +172,7 @@ def normalize_report_item(item: dict[str, Any], kind: str) -> dict[str, Any]:
         "subject": subject_name,
         "typeName": str(exam_type or ""),
         "subjects": subjects,
+        "isComposition": _is_composition_raw(item),
         "error": None,
         "raw": item,
     }
@@ -691,6 +692,226 @@ def _parent_topics(detail: dict[str, Any]) -> list[dict[str, Any]]:
     return topics
 
 
+def _is_composition_raw(row: Any) -> bool:
+    """Whether a homework row / raw item is an AI-evaluated composition."""
+    if not isinstance(row, dict):
+        return False
+    if row.get("isPyjCnComposition") or row.get("isPyjEnComposition"):
+        return True
+    query_type = str(row.get("hwQueryType") or "").lower()
+    return "composition" in query_type or query_type in ("ai_hw_composition", "ai_composition")
+
+
+def _json_string_list(value: Any) -> list[str]:
+    if isinstance(value, list):
+        return [str(v) for v in value if v]
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+        except (ValueError, TypeError):
+            return []
+        if isinstance(parsed, list):
+            return [str(v) for v in parsed if v]
+    return []
+
+
+def normalize_composition_report(
+    raw: dict[str, Any],
+    item: Optional[dict[str, Any]] = None,
+    student_name: str = "",
+) -> dict[str, Any]:
+    """Normalize the parent H5 AI composition report (评批一体 ppytSelfAnalysis)."""
+    raw = raw if isinstance(raw, dict) else {}
+    item = item if isinstance(item, dict) else {}
+    student = raw.get("student") if isinstance(raw.get("student"), dict) else {}
+    school = raw.get("school") if isinstance(raw.get("school"), dict) else {}
+    grade = school.get("grade") if isinstance(school.get("grade"), dict) else {}
+    clazz = grade.get("clazz") if isinstance(grade.get("clazz"), dict) else {}
+    analysis = raw.get("ppytSelfAnalysis") or raw.get("articleAnalysis") or {}
+    if not isinstance(analysis, dict):
+        analysis = {}
+    article = analysis.get("article") if isinstance(analysis.get("article"), dict) else {}
+    paragraphs = [
+        {"id": p.get("id"), "content": str(p.get("content") or "")}
+        for p in (article.get("paragraphs") or [])
+        if isinstance(p, dict)
+    ]
+
+    overall = analysis.get("overallResult") if isinstance(analysis.get("overallResult"), dict) else {}
+    total_comment = str(overall.get("totalComment") or "")
+    total_suggestion = str(overall.get("totalSuggestion") or "")
+    if not total_comment and isinstance(raw.get("articleAnalysis"), dict):
+        ra = raw["articleAnalysis"]
+        total_comment = str(ra.get("totalComment") or ra.get("comment") or "")
+    dimensions = []
+    for dim in overall.get("writeComment") or []:
+        if not isinstance(dim, dict):
+            continue
+        dimensions.append(
+            {
+                "name": str(dim.get("name") or ""),
+                "score": _to_number(dim.get("score")),
+                "comment": str(dim.get("comment") or ""),
+            }
+        )
+
+    overall_suggestion = analysis.get("overallSuggestion") if isinstance(analysis.get("overallSuggestion"), dict) else {}
+    suggestion_sections: list[dict[str, Any]] = []
+    for key, title in (("center", "中心"), ("header", "开头"), ("mid", "中间"), ("tail", "结尾")):
+        obj = overall_suggestion.get(key)
+        if not isinstance(obj, dict):
+            continue
+        pairs = []
+        for pair in obj.get("suggestionAndInstances") or []:
+            if not isinstance(pair, dict):
+                continue
+            suggestion = str(pair.get("suggestion") or "").strip()
+            if suggestion.startswith("建议"):
+                suggestion = suggestion[2:].lstrip("：: ")
+            instance = str(pair.get("instance") or "").strip()
+            if suggestion or instance:
+                pairs.append({"suggestion": suggestion, "instance": instance})
+        suggestion = str(obj.get("suggestion") or "").strip()
+        if suggestion.startswith("建议"):
+            suggestion = suggestion[2:].lstrip("：: ")
+        examples = [str(x) for x in (obj.get("top2Instances") or []) if str(x or "").strip()]
+        section = {
+            "key": key,
+            "title": title,
+            "subTitle": str(obj.get("title") or "").strip(),
+            "comment": str(obj.get("comment") or "").strip(),
+            "suggestion": suggestion,
+            "examples": examples,
+            "pairs": pairs,
+        }
+        if section["comment"] or section["suggestion"] or section["examples"] or section["pairs"] or section["subTitle"]:
+            suggestion_sections.append(section)
+
+    # contextPolish is a flat list in two halves: original paragraphs first
+    # (oriPara + marked polishResults), then polished paragraphs (polishPara + marks).
+    context_polish = [e for e in (analysis.get("contextPolish") or []) if isinstance(e, dict)]
+    original_entries = [e for e in context_polish if str(e.get("oriPara") or "").strip()]
+    polished_entries = [e for e in context_polish if str(e.get("polishPara") or "").strip()]
+    polish_paragraphs = []
+    total_para = max(len(original_entries), len(polished_entries))
+    for i in range(total_para):
+        orig_entry = original_entries[i] if i < len(original_entries) else {}
+        pol_entry = polished_entries[i] if i < len(polished_entries) else {}
+        original = str(orig_entry.get("oriPara") or "")
+        polished = str(pol_entry.get("polishPara") or "")
+        orig_results = orig_entry.get("polishResults") or []
+        pol_results = pol_entry.get("polishResults") or []
+        changes = []
+        for j in range(max(len(orig_results), len(pol_results))):
+            a = orig_results[j] if j < len(orig_results) and isinstance(orig_results[j], dict) else {}
+            b = pol_results[j] if j < len(pol_results) and isinstance(pol_results[j], dict) else {}
+            src = str(a.get("from") or b.get("from") or "")
+            dst = str(b.get("to") or a.get("to") or "")
+            op = str(b.get("operation") or a.get("operation") or "")
+            if src or dst:
+                changes.append({"from": src, "to": dst, "operation": op})
+        changed = bool(polished.strip()) and (polished.strip() != original.strip() or bool(changes))
+        polish_paragraphs.append(
+            {"original": original, "polished": polished, "changed": changed, "changes": changes}
+        )
+
+    fragments = analysis.get("fragmentCommentList") if isinstance(analysis.get("fragmentCommentList"), list) else []
+    special_comments: list[dict[str, Any]] = []
+    fragment_notes: list[dict[str, Any]] = []
+    for frag in fragments:
+        if not isinstance(frag, dict):
+            continue
+        content = str(frag.get("fragmentContent") or "").strip()
+        pending_special = []
+        notes = []
+        for detail in frag.get("commentDetailList") or []:
+            if not isinstance(detail, dict):
+                continue
+            label = str(detail.get("labelCode") or "")
+            brief = str(detail.get("briefComment") or "").strip()
+            comment = str(detail.get("comment") or "").strip()
+            suggestion = str(detail.get("suggestion") or "").strip()
+            note = {
+                "label": label,
+                "brief": brief,
+                "comment": brief if brief else comment,
+                "fullComment": comment,
+                "suggestion": suggestion,
+            }
+            if label in ("标题", "开头", "结尾"):
+                pending_special.append({**note, "fragment": content})
+            else:
+                notes.append(note)
+        if pending_special:
+            special_comments.extend(pending_special)
+        if notes:
+            fragment_notes.append({"fragment": content, "notes": notes})
+    # 标题 / 开头 / 结尾 special comments go first, then regular fragments.
+    ordered_specials = sorted(
+        special_comments,
+        key=lambda x: {"标题": 0, "开头": 1, "结尾": 3}.get(x.get("label") or "", 2),
+    )
+    annotations = [{"special": True, "fragment": c.get("fragment") or "", "label": c.get("label") or "", "notes": [c]} for c in ordered_specials]
+    annotations.extend({"special": False, "fragment": f.get("fragment") or "", "label": "", "notes": f.get("notes") or []} for f in fragment_notes)
+
+    corrections = []
+    for w in analysis.get("wordsCorrectResultList") or []:
+        if not isinstance(w, dict):
+            continue
+        corrections.append(
+            {
+                "from": str(w.get("from") or ""),
+                "to": str(w.get("to") or ""),
+                "type": str(w.get("type") or ""),
+            }
+        )
+
+    score = _to_number(raw.get("score"))
+    if score is None:
+        score = _to_number(student.get("score"))
+    standard = _to_number(raw.get("standScore"))
+    if standard is None:
+        standard = _to_number(student.get("standardScore"))
+    rate = _to_number(raw.get("scoreRate"))
+    if rate is None:
+        rate = _to_number(_first(student, "scoreRate"))
+    if rate is not None and rate <= 1:
+        rate = rate * 100
+    if rate is None:
+        rate = _rate(score, standard)
+
+    original_images = _json_string_list(student.get("cutImageAnswer"))
+    if not original_images:
+        original_images = _json_string_list(student.get("imageAnswer"))
+
+    return {
+        "examId": str(raw.get("businessId") or raw.get("exam", {}).get("examId") or item.get("id") or ""),
+        "topicId": str(raw.get("topicId") or ""),
+        "title": str(raw.get("businessName") or item.get("name") or ""),
+        "studentName": str(student.get("studentName") or student_name or item.get("studentName") or ""),
+        "className": " ".join(x for x in (str(grade.get("gradeName") or ""), str(clazz.get("clazzName") or "")) if x).strip(),
+        "schoolName": str(school.get("schoolName") or ""),
+        "score": score,
+        "standardScore": standard,
+        "rate": rate,
+        "level": str(raw.get("level") or ""),
+        "levelCount": _as_int(raw.get("levelCount")),
+        "scoreGrade": _as_int(student.get("scoreGrade")),
+        "showScore": raw.get("showScore") is not False,
+        "totalComment": total_comment,
+        "totalSuggestion": total_suggestion,
+        "dimensions": dimensions,
+        "suggestionSections": suggestion_sections,
+        "polishParagraphs": polish_paragraphs,
+        "annotations": annotations,
+        "corrections": corrections,
+        "originalImages": original_images,
+        "paragraphs": paragraphs,
+        "protocolVersion": str(analysis.get("protocolVersion") or ""),
+        "appKey": str(raw.get("appKey") or ""),
+    }
+
+
 def normalize_parent_homework_report(
     info: dict[str, Any],
     detail: dict[str, Any],
@@ -760,6 +981,8 @@ def normalize_parent_homework_report(
         "subject": subject,
         "typeName": str(item.get("typeName") or "作业"),
         "date": str(item.get("date") or ""),
+        "isComposition": bool(item.get("isComposition")) or _is_composition_raw(item.get("raw") or item),
+        "compositionReport": None,
         "total": {
             "title": "得分",
             "score": score,
@@ -1775,7 +1998,58 @@ class ZhixueService:
             return None
         if not info and not detail:
             return None
-        return normalize_parent_homework_report(info, detail, item or {}, ctx.get("studentName") or "")
+        report = normalize_parent_homework_report(info, detail, item or {}, ctx.get("studentName") or "")
+        if report.get("isComposition"):
+            self._fill_composition_report(client, hw_id, item, report, info, ctx)
+        return report
+
+    def _fill_composition_report(
+        self,
+        client: ZhixueClient,
+        hw_id: str,
+        item: Optional[dict[str, Any]],
+        report: dict[str, Any],
+        info: dict[str, Any],
+        ctx: dict[str, Any],
+    ) -> None:
+        """Attach the AI composition report (总评/全文润色/原文点评/原卷) to a composition homework report."""
+        topic_getter = getattr(client, "get_ai_composition_topic", None)
+        report_getter = getattr(client, "get_cn_composition_report", None)
+        if not callable(topic_getter) or not callable(report_getter):
+            return
+        clazz = str(info.get("clazzId") or "")
+        try:
+            topic_res = topic_getter(ctx["studentId"], ctx["schoolId"], hw_id, clazz) or {}
+            topics = topic_res.get("compositionTopicInfoList") or []
+            topic_id = ""
+            if topics and isinstance(topics[0], dict):
+                topic_id = str(topics[0].get("topicId") or "")
+            if not topic_id:
+                report["compositionError"] = "该作文暂未生成 AI 批改报告"
+                return
+            raw = report_getter(hw_id, clazz, topic_id) or {}
+            if not raw or not (raw.get("ppytSelfAnalysis") or raw.get("articleAnalysis")):
+                report["compositionError"] = "作文报告暂未生成或暂无查看权限"
+                return
+            comp = normalize_composition_report(raw, item or {}, str(report.get("studentName") or ""))
+            report["compositionReport"] = comp
+            report["compositionError"] = ""
+            total = report.get("total")
+            if isinstance(total, dict):
+                if comp.get("score") is not None:
+                    total["score"] = comp["score"]
+                if comp.get("standardScore") is not None:
+                    total["standardScore"] = comp["standardScore"]
+                if comp.get("rate") is not None:
+                    total["rate"] = comp["rate"]
+            if comp.get("rate") is not None:
+                report["masteryRate"] = comp["rate"]
+            report["subject"] = report.get("subject") or "语文"
+        except AuthError:
+            raise
+        except ZhixueError as exc:
+            self.log.warning("composition report unavailable for %s: %s", hw_id, exc)
+            report["compositionError"] = str(exc)
 
     def _build_mobile_homework_report(self, client: ZhixueClient, hw_id: str) -> Optional[dict[str, Any]]:
         """作业学情报告 from the app's homework H5 API.  ``None`` when unavailable."""
