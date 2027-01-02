@@ -1049,6 +1049,303 @@ def normalize_parent_homework_detail(
     }
 
 
+# --------------------------------------------------------------------------- parent H5 modules
+_LEVEL_LABELS = {
+    "excellent": "优秀",
+    "good": "良好",
+    "average": "中等",
+    "poor": "待提升",
+    "none": "暂无",
+}
+_DEFAULT_SUBJECTS = [
+    {"code": "01", "name": "语文"},
+    {"code": "02", "name": "数学"},
+    {"code": "03", "name": "英语"},
+    {"code": "05", "name": "物理"},
+]
+
+
+def _norm_error_counts(values: Any) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for row in values if isinstance(values, list) else []:
+        if not isinstance(row, dict):
+            continue
+        rows.append(
+            {
+                "period": str(row.get("timePeriod") or ""),
+                "count": _as_int(row.get("errTopicCount")) or 0,
+                "avgCount": _as_int(row.get("levelAvgErrTopicCount")) or 0,
+            }
+        )
+    return rows
+
+
+def _norm_weak_points(values: Any) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for row in values if isinstance(values, list) else []:
+        if not isinstance(row, dict):
+            continue
+        rows.append({"name": str(row.get("key") or ""), "value": _to_number(row.get("value"))})
+    return rows
+
+
+def _norm_error_trend(raw: Any) -> dict[str, Any]:
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        "total": _as_int(raw.get("errorTopicTotalCount")) or 0,
+        "topicTotal": _as_int(raw.get("topicTotalCount")) or 0,
+        "levelCode": str(raw.get("levelCode") or ""),
+        "levelLabel": _LEVEL_LABELS.get(str(raw.get("levelCode") or ""), ""),
+        "avgLevelCode": str(raw.get("levelAvgCode") or ""),
+        "counts": _norm_error_counts(raw.get("errorTopicCountList")),
+        "weakPoints": _norm_weak_points(raw.get("weakExamPointList")),
+    }
+
+
+def normalize_ai_diagnosis(
+    overview: dict[str, Any],
+    month_payload: dict[str, Any],
+    semester_payload: dict[str, Any],
+    subjects: list[dict[str, Any]],
+    subject_code: str,
+) -> dict[str, Any]:
+    overview = overview if isinstance(overview, dict) else {}
+    month_payload = month_payload if isinstance(month_payload, dict) else {}
+    semester_payload = semester_payload if isinstance(semester_payload, dict) else {}
+    subject_name = next((s["name"] for s in subjects if s["code"] == subject_code), "")
+    exams = []
+    for row in overview.get("examList") or []:
+        if not isinstance(row, dict):
+            continue
+        kind = str(row.get("type") or "")
+        exams.append(
+            {
+                "id": str(row.get("examId") or ""),
+                "name": str(row.get("examName") or ""),
+                "time": str(row.get("examTime") or ""),
+                "type": kind,
+                "typeName": "考试" if kind == "exam" else ("作业" if kind == "homework" else kind or "练习"),
+            }
+        )
+    months = []
+    for row in month_payload.get("errorTopicList") or []:
+        if not isinstance(row, dict):
+            continue
+        months.append(
+            {
+                "month": str(row.get("month") or ""),
+                "trend": _norm_error_trend(row.get("errorTopicOneMonth")),
+            }
+        )
+    return {
+        "subjectCode": subject_code,
+        "subjectName": subject_name,
+        "subjects": subjects,
+        "overview": {
+            "examNum": _as_int(overview.get("examNum")) or 0,
+            "hwNum": _as_int(overview.get("hwNum")) or 0,
+            "examPointNum": _as_int(overview.get("examPointNum")) or 0,
+            "incErrorTopicNum": _as_int(overview.get("incErrorTopicNum")) or 0,
+            "incErrorTopicExamPointNum": _as_int(overview.get("incErrorTopicExamPointNum")) or 0,
+            "region": str(overview.get("stuRegion") or ""),
+            "term": str(overview.get("term") or ""),
+            "timeStamp": str(overview.get("timeStamp") or ""),
+            "hfExamPointList": [str(x) for x in (overview.get("hfExamPointList") or []) if x][:20],
+            "recentExams": exams[:20],
+        },
+        "semester": {
+            "semester": str(semester_payload.get("semester") or ""),
+            "studentName": str(semester_payload.get("studentName") or ""),
+            "trend": _norm_error_trend(semester_payload.get("errorTopicList")),
+        },
+        "months": months,
+        "updatedAt": int(time.time()),
+    }
+
+
+def normalize_ai_plan_weeks(raw: dict[str, Any], subjects: list[dict[str, Any]]) -> dict[str, Any]:
+    raw = raw if isinstance(raw, dict) else {}
+    weeks = []
+    for row in raw.get("weekList") or []:
+        if not isinstance(row, dict):
+            continue
+        weeks.append(
+            {
+                "weekStart": str(row.get("weekStart") or ""),
+                "weekEnd": str(row.get("weekEnd") or ""),
+                "days": _as_int(row.get("weekDays")) or 7,
+                "label": str(row.get("monthWeek") or ""),
+            }
+        )
+    today = time.strftime("%Y-%m-%d")
+    default_week = next(
+        (w["weekStart"] for w in weeks if w["weekStart"] <= today <= w["weekEnd"]),
+        weeks[-1]["weekStart"] if weeks else "",
+    )
+    return {
+        "beginTime": str(raw.get("beginTime") or ""),
+        "endTime": str(raw.get("endTime") or ""),
+        "currentTerm": str(raw.get("currentTerm") or ""),
+        "weeks": weeks,
+        "defaultWeek": default_week,
+        "subjects": subjects,
+        "updatedAt": int(time.time()),
+    }
+
+
+def normalize_ai_plan_chapters(raw_chapters: list[Any]) -> list[dict[str, Any]]:
+    chapters = []
+    for row in raw_chapters if isinstance(raw_chapters, list) else []:
+        if not isinstance(row, dict):
+            continue
+        points = []
+        for pt in row.get("knowledgeList") or []:
+            if not isinstance(pt, dict):
+                continue
+            points.append(
+                {
+                    "knowledgeId": str(pt.get("knowledgeId") or ""),
+                    "knowledgeName": str(pt.get("knowledgeName") or ""),
+                    "studyStatus": str(pt.get("studyStatus") or ""),
+                    "hasResource": bool(pt.get("hasKnowledgeResource")),
+                    "recommendTime": str(pt.get("recommendTime") or ""),
+                }
+            )
+        chapters.append(
+            {
+                "resourceId": str(row.get("resourceId") or ""),
+                "sourceId": str(row.get("sourceId") or ""),
+                "resourceName": str(row.get("resourceName") or ""),
+                "duration": str(row.get("estimatedStudyDuration") or ""),
+                "points": points,
+            }
+        )
+    return chapters
+
+
+def _parse_post_content(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else {"content": raw}
+        except ValueError:
+            return {"content": raw}
+    return {}
+
+
+def normalize_community_post(row: dict[str, Any]) -> dict[str, Any]:
+    row = row if isinstance(row, dict) else {}
+    content = _parse_post_content(row.get("content"))
+    images: list[str] = []
+    for img in content.get("images") or []:
+        if isinstance(img, str):
+            images.append(img)
+        elif isinstance(img, dict):
+            url = img.get("url") or img.get("originalUrl") or img.get("imageUrl")
+            if url:
+                images.append(str(url))
+    for cover in content.get("coverImages") or []:
+        if isinstance(cover, dict):
+            url = cover.get("originalUrl") or cover.get("url")
+            if url and str(url) not in images:
+                images.append(str(url))
+        elif isinstance(cover, str) and cover not in images:
+            images.append(cover)
+    user = row.get("user") if isinstance(row.get("user"), dict) else {}
+    body = str(content.get("content") or content.get("text") or "")
+    summary = body.replace("\n", " ").strip()[:120]
+    return {
+        "id": str(row.get("id") or ""),
+        "title": str(row.get("title") or ""),
+        "body": body,
+        "summary": summary,
+        "boardName": str(row.get("boardName") or "推荐"),
+        "author": str(user.get("userName") or "智学网"),
+        "avatar": str(user.get("avatar") or ""),
+        "createTime": _as_int(row.get("createTime")) or 0,
+        "likeCount": _as_int(row.get("likeCount")) or 0,
+        "viewCount": _as_int(row.get("viewCount")) or 0,
+        "commentCount": _as_int(row.get("commentCount")) or 0,
+        "liked": bool(row.get("like")),
+        "favorited": bool(row.get("favour")),
+        "images": images[:9],
+    }
+
+
+def normalize_message_row(row: dict[str, Any], kind: str) -> dict[str, Any]:
+    row = row if isinstance(row, dict) else {}
+    ts = _as_int(_first(row, "createTime", "sendTime", "pushTime", "time", "msgTime")) or 0
+    if ts > 10_000_000_000:
+        ts = ts // 1000
+    title = str(_first(row, "title", "messageTitle", "subject", "name", "noticeTitle", default="") or "")
+    content = str(_first(row, "content", "messageContent", "text", "info", "noticeContent", "desc", default="") or "")
+    return {
+        "id": str(_first(row, "id", "messageId", "msgId", "noticeId", default="") or ""),
+        "kind": kind,
+        "title": title or content[:30] or "消息通知",
+        "content": content,
+        "time": ts,
+        "timeText": str(_first(row, "createTimeStr", "sendTimeStr", "timeStr", default="") or ""),
+        "read": bool(_first(row, "read", "isRead", "readStatus", default=False) in (True, 1, "1", "true")),
+    }
+
+
+def _point_names(rows: Any) -> list[str]:
+    names: list[str] = []
+    for row in rows or []:
+        if isinstance(row, dict):
+            name = _first(row, "name", "knowledgeName", "pointName", "title", default="")
+            if name:
+                names.append(str(name))
+        elif row:
+            names.append(str(row))
+    return names
+
+
+def normalize_phase_report(raw: dict[str, Any], subject_code: str, subject_name: str) -> dict[str, Any]:
+    """Normalize the 阶段成效报告 payload returned by ``report/phasePractice/getReport``."""
+    raw = raw if isinstance(raw, dict) else {}
+    purchased = bool(raw.get("istPurchased"))
+    practice = _as_int(raw.get("stuPracticeCount")) or 0
+    class_practice = _as_int(raw.get("classPracticeCount")) or 0
+    return {
+        "subjectCode": subject_code,
+        "subjectName": subject_name,
+        "purchased": purchased,
+        "hasReportData": bool(purchased and practice > 0) or bool(not purchased and class_practice > 0),
+        "homeworkCount": _as_int(raw.get("homeworkCount")) or 0,
+        "examCount": _as_int(raw.get("examCount")) or 0,
+        "practiceCount": practice,
+        "classPracticeCount": class_practice,
+        "weakPointCount": _as_int(raw.get("weakKnowledgeCount")) or 0,
+        "masteredPointCount": _as_int(raw.get("conqueredCount")) or 0,
+        "remainingPointCount": _as_int(raw.get("toConquerCount")) or 0,
+        "suggestedPracticeCount": _as_int(raw.get("suggestPracticeCount")) or 0,
+        "masteredPoints": _point_names(raw.get("conqueredKnowledges")),
+        "weakPoints": _point_names(raw.get("toConquerKnowledges")),
+        "expectedPoints": _point_names(raw.get("expectEffectKnowledges")),
+    }
+
+
+def normalize_photo_record(row: dict[str, Any], source_type: str) -> dict[str, Any]:
+    """Normalize one 拍批记录 / AI 错题本 item from the two parent H5 endpoints."""
+    row = row if isinstance(row, dict) else {}
+    created = _first(row, "generateTime", "createdAt", "createTime", "submitTime", "time", default="")
+    return {
+        "id": str(_first(row, "homeworkId", "taskId", "id", default="") or ""),
+        "title": str(_first(row, "homeworkName", "title", "name", default="") or "未命名批改"),
+        "subjectCode": str(_first(row, "subjectCode", "subject", default="") or ""),
+        "subject": str(_first(row, "subjectName", "subject", default="") or ""),
+        "time": str(created or ""),
+        "status": str(_first(row, "status", "correctStatus", default="") or ""),
+        "wrongCount": _as_int(_first(row, "wrongNum", "wrongCount", "errorCount", default=0)) or 0,
+        "sourceType": source_type,
+        "raw": row,
+    }
+
+
 # --------------------------------------------------------------------------- service
 class ZhixueService:
     def __init__(self, data_dir: Path, log: Optional[logging.Logger] = None):
@@ -1066,6 +1363,18 @@ class ZhixueService:
         self._study_papers: dict[str, dict[str, Any]] = {}
         self._analysis_cache: dict[str, dict[str, Any]] = {}
         self._hw_raw: dict[str, dict[str, Any]] = {}
+        self._aux_ctx_cache: Optional[dict[str, str]] = None
+        self._aux_subjects_cache: list[dict[str, str]] = []
+        self._ai_diag_cache: dict[str, dict[str, Any]] = {}
+        self._ai_plan_weeks_cache: Optional[dict[str, Any]] = None
+        self._ai_plan_detail_cache: dict[str, dict[str, Any]] = {}
+        self._community_cache: dict[str, Any] = {}
+        self._messages_cache: Optional[dict[str, Any]] = None
+        self._profile_extra_cache: Optional[dict[str, Any]] = None
+        self._phase_report_cache: dict[str, dict[str, Any]] = {}
+        self._photo_records_cache: dict[str, dict[str, Any]] = {}
+        self._photo_history_cache: Optional[dict[str, Any]] = None
+        self._vocabulary_cache: Optional[dict[str, Any]] = None
         self._children_id_cache: str = ""
         self._student_id_cache: str = ""
         self._child_synced: bool = False
@@ -1182,6 +1491,18 @@ class ZhixueService:
         self._study_papers = {}
         self._analysis_cache = {}
         self._hw_raw = {}
+        self._aux_ctx_cache = None
+        self._aux_subjects_cache = []
+        self._ai_diag_cache = {}
+        self._ai_plan_weeks_cache = None
+        self._ai_plan_detail_cache = {}
+        self._community_cache = {}
+        self._messages_cache = None
+        self._profile_extra_cache = None
+        self._phase_report_cache = {}
+        self._photo_records_cache = {}
+        self._photo_history_cache = None
+        self._vocabulary_cache = None
         self._children_id_cache = ""
         self._student_id_cache = ""
         self._child_synced = False
@@ -1385,6 +1706,18 @@ class ZhixueService:
             self._study_papers = {}
             self._analysis_cache = {}
             self._hw_raw = {}
+            self._aux_ctx_cache = None
+            self._aux_subjects_cache = []
+            self._ai_diag_cache = {}
+            self._ai_plan_weeks_cache = None
+            self._ai_plan_detail_cache = {}
+            self._community_cache = {}
+            self._messages_cache = None
+            self._profile_extra_cache = None
+            self._phase_report_cache = {}
+            self._photo_records_cache = {}
+            self._photo_history_cache = None
+            self._vocabulary_cache = None
             self._save_session()
             self._clear_cache_file()
         return user
@@ -1634,6 +1967,424 @@ class ZhixueService:
             "studentName": student_name,
             "studentToken": student_token,
         }
+
+    def _aux_context(self, client: ZhixueClient) -> Optional[dict[str, str]]:
+        with self._lock:
+            if self._aux_ctx_cache:
+                return dict(self._aux_ctx_cache)
+        ctx = self._parent_report_context(client)
+        if ctx:
+            with self._lock:
+                self._aux_ctx_cache = dict(ctx)
+        return ctx
+
+    def _aux_subjects(self, client: ZhixueClient, ctx: dict[str, str]) -> list[dict[str, str]]:
+        with self._lock:
+            if self._aux_subjects_cache:
+                return [dict(x) for x in self._aux_subjects_cache]
+        subjects: list[dict[str, str]] = []
+        getter = getattr(client, "get_homework_report_subjects", None)
+        if callable(getter):
+            try:
+                raw = getter(ctx.get("studentId", ""), ctx.get("schoolId", ""), ctx.get("studentToken", ""))
+            except AuthError:
+                raise
+            except ZhixueError as exc:
+                self.log.info("report subjects unavailable: %s", exc)
+                raw = []
+            for row in raw or []:
+                if isinstance(row, dict) and row.get("code") and row.get("name"):
+                    subjects.append({"code": str(row["code"]), "name": str(row["name"])})
+        if not subjects:
+            subjects = [dict(x) for x in _DEFAULT_SUBJECTS]
+        with self._lock:
+            self._aux_subjects_cache = [dict(x) for x in subjects]
+        return subjects
+
+    def get_ai_diagnosis(self, subject_code: str = "", force: bool = False) -> dict[str, Any]:
+        client = self._require_client()
+        ctx = self._aux_context(client)
+        if not ctx or not callable(getattr(client, "get_ai_diagnosis_overview", None)):
+            raise ZhixueError("当前账号暂不支持 AI 诊断")
+        subjects = self._aux_subjects(client, ctx)
+        code = str(subject_code or "").strip()
+        if not code or not any(s["code"] == code for s in subjects):
+            code = "02" if any(s["code"] == "02" for s in subjects) else subjects[0]["code"]
+        key = f"{ctx.get('studentId', '')}:{code}"
+        with self._lock:
+            if not force and key in self._ai_diag_cache:
+                return self._ai_diag_cache[key]
+        sid, school = ctx.get("studentId", ""), ctx.get("schoolId", "")
+
+        def safe_overview() -> dict[str, Any]:
+            try:
+                return client.get_ai_diagnosis_overview(sid, school, code) or {}
+            except AuthError:
+                raise
+            except ZhixueError as exc:
+                self.log.warning("AI diagnosis overview failed: %s", exc)
+                return {}
+
+        def safe_month() -> dict[str, Any]:
+            try:
+                return client.get_ai_diagnosis_month(sid, school, code) or {}
+            except AuthError:
+                raise
+            except ZhixueError as exc:
+                self.log.warning("AI diagnosis month failed: %s", exc)
+                return {}
+
+        def safe_semester() -> dict[str, Any]:
+            try:
+                return client.get_ai_diagnosis_semester(sid, school, code) or {}
+            except AuthError:
+                raise
+            except ZhixueError as exc:
+                self.log.warning("AI diagnosis semester failed: %s", exc)
+                return {}
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_over = pool.submit(safe_overview)
+            f_month = pool.submit(safe_month)
+            f_term = pool.submit(safe_semester)
+            overview = f_over.result()
+            month = f_month.result()
+            semester = f_term.result()
+        result = normalize_ai_diagnosis(overview, month, semester, subjects, code)
+        with self._lock:
+            self._ai_diag_cache[key] = result
+        return result
+
+    def get_ai_plan(self, force: bool = False) -> dict[str, Any]:
+        client = self._require_client()
+        with self._lock:
+            if not force and self._ai_plan_weeks_cache is not None:
+                return self._ai_plan_weeks_cache
+        ctx = self._aux_context(client)
+        getter = getattr(client, "get_ai_plan_weeks", None)
+        if not ctx or not callable(getter):
+            raise ZhixueError("当前账号暂不支持 AI 规划")
+        raw = getter(ctx.get("studentId", ""), ctx.get("schoolId", "")) or {}
+        result = normalize_ai_plan_weeks(raw, self._aux_subjects(client, ctx))
+        with self._lock:
+            self._ai_plan_weeks_cache = result
+        return result
+
+    def get_ai_plan_detail(
+        self, subject_code: str = "", week: str = "", force: bool = False
+    ) -> dict[str, Any]:
+        plan = self.get_ai_plan()
+        subjects = plan.get("subjects") or []
+        code = str(subject_code or "").strip()
+        if not code or not any(s["code"] == code for s in subjects):
+            code = "02" if any(s["code"] == "02" for s in subjects) else subjects[0]["code"]
+        week = str(week or "").strip() or str(plan.get("defaultWeek") or "")
+        term = str(plan.get("currentTerm") or "")
+        key = f"{code}:{week}:{term}"
+        with self._lock:
+            if not force and key in self._ai_plan_detail_cache:
+                return self._ai_plan_detail_cache[key]
+        client = self._require_client()
+        ctx = self._aux_context(client) or {}
+        sid, school = ctx.get("studentId", ""), ctx.get("schoolId", "")
+        state: dict[str, Any] = {}
+        chapters: list[dict[str, Any]] = []
+        notice = ""
+        state_getter = getattr(client, "get_ai_plan_state", None)
+        if callable(state_getter):
+            try:
+                raw_state = state_getter(sid, school, code, week, term) or {}
+                state = {
+                    "studyStatus": bool(raw_state.get("studyStatus")),
+                    "currentStudyStatus": str(raw_state.get("currentStudyStatus") or ""),
+                }
+            except AuthError:
+                raise
+            except ZhixueError as exc:
+                self.log.info("AI plan state unavailable: %s", exc)
+                notice = str(exc)
+        chapter_getter = getattr(client, "get_ai_plan_chapters", None)
+        if callable(chapter_getter):
+            try:
+                chapters = normalize_ai_plan_chapters(chapter_getter(sid, school, code, week, term) or [])
+            except AuthError:
+                raise
+            except ZhixueError as exc:
+                self.log.info("AI plan chapters unavailable: %s", exc)
+                notice = notice or str(exc)
+        if not chapters:
+            notice = "该周暂未生成 AI 学习规划，请关注老师或学校发布的规划内容"
+        week_row = next((w for w in plan.get("weeks", []) if w["weekStart"] == week), {})
+        result = {
+            "subjectCode": code,
+            "subjectName": next((s["name"] for s in subjects if s["code"] == code), ""),
+            "week": week,
+            "weekLabel": f"{week_row.get('label') or ''}（{week_row.get('weekStart') or week} ~ {week_row.get('weekEnd') or ''}）".strip(),
+            "term": term,
+            "state": state,
+            "chapters": chapters,
+            "notice": notice,
+        }
+        with self._lock:
+            self._ai_plan_detail_cache[key] = result
+        return result
+
+    def get_phase_report(self, subject_code: str = "", force: bool = False) -> dict[str, Any]:
+        client = self._require_client()
+        ctx = self._aux_context(client)
+        if not ctx or not callable(getattr(client, "get_phase_report", None)):
+            raise ZhixueError("当前账号暂不支持阶段报告")
+        subjects = self._aux_subjects(client, ctx)
+        code = str(subject_code or "").strip()
+        if not code or not any(s["code"] == code for s in subjects):
+            code = "02" if any(s["code"] == "02" for s in subjects) else subjects[0]["code"]
+        key = f"{ctx.get('studentId', '')}:{code}"
+        with self._lock:
+            if not force and key in self._phase_report_cache:
+                return self._phase_report_cache[key]
+        raw = client.get_phase_report(code, ctx.get("studentId", ""), ctx.get("schoolId", "")) or {}
+        name = next((s["name"] for s in subjects if s["code"] == code), "")
+        result = normalize_phase_report(raw, code, name)
+        result["subjects"] = subjects
+        result["updatedAt"] = int(time.time())
+        with self._lock:
+            self._phase_report_cache[key] = result
+        return result
+
+    def get_photo_records(
+        self, source_type: str = "", subject_code: str = "", year_code: str = "", force: bool = False
+    ) -> dict[str, Any]:
+        client = self._require_client()
+        ctx = self._aux_context(client)
+        if not ctx or not callable(getattr(client, "get_any_correct_records", None)):
+            raise ZhixueError("当前账号暂不支持拍批记录")
+        subjects = self._aux_subjects(client, ctx) + [{"code": "other", "name": "其他"}]
+        sources: list[dict[str, str]] = []
+        try:
+            for row in client.get_photo_correct_auth() or []:
+                if isinstance(row, dict) and row.get("id"):
+                    sources.append({"id": str(row["id"]), "title": str(row.get("title") or row["id"])})
+        except AuthError:
+            raise
+        except ZhixueError as exc:
+            self.log.info("photo correct sources unavailable: %s", exc)
+        if not sources:
+            sources = [{"id": "HOLIDAY_ASSIGNMENT", "title": "任意作业"}]
+        years: list[dict[str, str]] = []
+        try:
+            for row in client.get_parent_academic_years() or []:
+                if isinstance(row, dict) and row.get("code"):
+                    years.append(
+                        {
+                            "code": str(row["code"]),
+                            "name": str(row.get("name") or row["code"]),
+                            "beginTime": str(row.get("beginTime") or ""),
+                            "endTime": str(row.get("endTime") or ""),
+                        }
+                    )
+        except AuthError:
+            raise
+        except ZhixueError as exc:
+            self.log.info("academic years unavailable: %s", exc)
+        source = str(source_type or "").strip()
+        if not any(x["id"] == source for x in sources):
+            source = sources[0]["id"]
+        code = str(subject_code or "").strip()
+        if not any(s["code"] == code for s in subjects):
+            code = "02" if any(s["code"] == "02" for s in subjects) else subjects[0]["code"]
+        year = next((y for y in years if y["code"] == year_code), years[0] if years else {"code": "", "beginTime": "", "endTime": ""})
+        key = f"{ctx.get('studentId', '')}:{source}:{code}:{year['code']}"
+        with self._lock:
+            if not force and key in self._photo_records_cache:
+                return self._photo_records_cache[key]
+        sid = ctx.get("studentId", "")
+        rows: list[dict[str, Any]] = []
+        total = 0
+        if source == "PHOTO_GRADING_ERROR_BOOK":
+            raw_rows = client.get_ai_correct_records(
+                sid, code, 1, 20, year.get("beginTime", ""), year.get("endTime", "")
+            ) or []
+            rows = [normalize_photo_record(r, source) for r in raw_rows if isinstance(r, dict)]
+            total = len(rows)
+        else:
+            raw = client.get_any_correct_records(
+                sid,
+                code,
+                source,
+                1,
+                20,
+                (_as_int(year.get("beginTime")) or 0) // 1000,
+                (_as_int(year.get("endTime")) or 0) // 1000,
+            ) or {}
+            raw_rows = raw.get("list") if isinstance(raw.get("list"), list) else []
+            rows = [normalize_photo_record(r, source) for r in raw_rows if isinstance(r, dict)]
+            total = _as_int(raw.get("totalCount")) or len(rows)
+        result = {
+            "sourceType": source,
+            "subjectCode": code,
+            "yearCode": year["code"],
+            "sources": sources,
+            "subjects": subjects,
+            "years": years,
+            "items": rows,
+            "total": total,
+            "updatedAt": int(time.time()),
+        }
+        with self._lock:
+            self._photo_records_cache[key] = result
+        return result
+
+    def get_photo_history(self, force: bool = False) -> dict[str, Any]:
+        with self._lock:
+            if not force and self._photo_history_cache is not None:
+                return self._photo_history_cache
+        client = self._require_client()
+        ctx = self._aux_context(client)
+        getter = getattr(client, "get_photo_history", None)
+        if not ctx or not callable(getter):
+            raise ZhixueError("当前账号暂不支持历史报告")
+        raw_rows = getter(ctx.get("studentId", ""), 1, 10) or []
+        items = []
+        for row in raw_rows:
+            if not isinstance(row, dict):
+                continue
+            item = normalize_photo_record(row, "history")
+            item["rightCount"] = _as_int(row.get("rightNum")) or 0
+            item["wrongCount"] = _as_int(row.get("wrongNum")) or 0
+            item["homeworkId"] = str(row.get("homeworkId") or "")
+            items.append(item)
+        result = {"items": items, "updatedAt": int(time.time())}
+        with self._lock:
+            self._photo_history_cache = result
+        return result
+
+    def get_vocabulary(self, force: bool = False) -> dict[str, Any]:
+        with self._lock:
+            if not force and self._vocabulary_cache is not None:
+                return self._vocabulary_cache
+        client = self._require_client()
+        ctx = self._aux_context(client)
+        getter = getattr(client, "get_vocabulary_report", None)
+        if not ctx or not callable(getter):
+            raise ZhixueError("当前账号暂不支持词汇报告")
+        raw = getter(ctx.get("studentId", ""), ctx.get("schoolId", "")) or {}
+        months = raw.get("monthList") if isinstance(raw.get("monthList"), list) else []
+        result = {
+            "unSubmittedCount": _as_int(raw.get("unSubmittedHomeworkCount")) or 0,
+            "authorityStartTime": str(raw.get("authorityStartTime") or ""),
+            "authorityEndTime": str(raw.get("authorityEndTime") or ""),
+            "months": months,
+            "updatedAt": int(time.time()),
+        }
+        with self._lock:
+            self._vocabulary_cache = result
+        return result
+
+    def get_community_feed(self, page: int = 1, page_size: int = 10, force: bool = False) -> dict[str, Any]:
+        key = f"{page}:{page_size}"
+        with self._lock:
+            cached = self._community_cache.get(key)
+            if not force and cached:
+                return cached
+        client = self._require_client()
+        getter = getattr(client, "get_community_feed", None)
+        if not callable(getter):
+            raise ZhixueError("当前账号暂不支持互动社区")
+        raw = getter(page, page_size) or []
+        items = [normalize_community_post(row) for row in raw if isinstance(row, dict)]
+        result = {"items": items, "page": page, "pageSize": page_size, "hasMore": len(raw) >= page_size, "updatedAt": int(time.time())}
+        with self._lock:
+            self._community_cache[key] = result
+        return result
+
+    def get_messages(self, force: bool = False) -> dict[str, Any]:
+        with self._lock:
+            if not force and self._messages_cache is not None:
+                return self._messages_cache
+        client = self._require_client()
+
+        def fetch(name: str, *args: Any) -> list[dict[str, Any]]:
+            getter = getattr(client, name, None)
+            if not callable(getter):
+                return []
+            try:
+                rows = getter(*args) or []
+                return [r for r in rows if isinstance(r, dict)]
+            except AuthError:
+                raise
+            except ZhixueError as exc:
+                self.log.info("%s unavailable: %s", name, exc)
+                return []
+
+        summary_raw = fetch("get_message_has_new")
+        notice = [normalize_message_row(r, "notice") for r in fetch("get_notice_messages")]
+        activity = [normalize_message_row(r, "activity") for r in fetch("get_activity_messages", 1, 20)]
+        sns = [normalize_message_row(r, "sns") for r in fetch("get_sns_messages", 1, 20)]
+        result = {
+            "summary": {str(r.get("name") or ""): bool(r.get("hasNewMessage")) for r in summary_raw},
+            "notice": notice,
+            "activity": activity,
+            "sns": sns,
+            "updatedAt": int(time.time()),
+        }
+        with self._lock:
+            self._messages_cache = result
+        return result
+
+    def get_profile_extra(self, force: bool = False) -> dict[str, Any]:
+        with self._lock:
+            if not force and self._profile_extra_cache is not None:
+                return self._profile_extra_cache
+        client = self._require_client()
+        ctx = self._aux_context(client) or {}
+        vip_raw: dict[str, Any] = {}
+        getter = getattr(client, "get_vip_status", None)
+        if callable(getter) and ctx.get("studentId"):
+            try:
+                vip_raw = getter(ctx.get("studentId", ""), ctx.get("schoolId", "")) or {}
+            except AuthError:
+                raise
+            except ZhixueError as exc:
+                self.log.info("VIP status unavailable: %s", exc)
+        user = self.user or {}
+        children = []
+        for c in user.get("children") or []:
+            if not isinstance(c, dict) or not c.get("id"):
+                continue
+            children.append(
+                {
+                    "id": str(c.get("id") or ""),
+                    "name": str(c.get("name") or ""),
+                    "school": str(c.get("school") or ""),
+                    "gradeName": str(c.get("gradeName") or ""),
+                    "className": str(c.get("className") or ""),
+                    "current": str(c.get("id") or "") == str(user.get("childId") or ctx.get("studentId") or ""),
+                }
+            )
+        vip = {
+            "active": bool(vip_raw.get("pkgExpireFlag")),
+            "pkgName": str(vip_raw.get("pkgName") or ""),
+            "pkgType": str(vip_raw.get("pkgType") or ""),
+            "remainingDay": _as_int(vip_raw.get("pkgRemainingDay")),
+            "startTime": str(vip_raw.get("pkgStartTime") or ""),
+            "endTime": str(vip_raw.get("pkgEndTime") or ""),
+            "operationSchoolFlag": bool(vip_raw.get("operationSchoolFlag")),
+        }
+        result = {
+            "account": {
+                "name": str(user.get("name") or ""),
+                "role": str(user.get("role") or ""),
+                "school": str(user.get("school") or ""),
+                "gradeName": str(user.get("gradeName") or ""),
+                "className": str(user.get("className") or ""),
+            },
+            "children": children,
+            "vip": vip,
+            "updatedAt": int(time.time()),
+        }
+        with self._lock:
+            self._profile_extra_cache = result
+        return result
 
     def _load_parent_homework_score(
         self, client: ZhixueClient, ctx: Optional[dict[str, str]], item: dict[str, Any]

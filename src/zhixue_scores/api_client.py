@@ -1071,6 +1071,257 @@ class ZhixueClient:
         result = payload.get("result")
         return result if isinstance(result, dict) else {}
 
+    # ------------------------------------------------------------------ parent H5 modules (AI diagnose / plan / community / messages)
+    def _parent_report_get(self, path: str, params: Optional[dict[str, Any]] = None, timeout: int = 20) -> dict[str, Any]:
+        """GET one ``api-parentReport`` endpoint with the parent H5 token."""
+        payload = self._h5_request(
+            "GET",
+            PARENT_REPORT_BASE_URL + "/api-parentReport/" + path.lstrip("/"),
+            params=params or {},
+            include_origin_key=True,
+            timeout=timeout,
+        )
+        return payload if isinstance(payload, dict) else {}
+
+    def get_ai_diagnosis_overview(self, student_id: str, school_id: str, subject_code: str) -> dict[str, Any]:
+        payload = self._parent_report_get(
+            "aiDiagnose/getRecentReportsBySubject",
+            {"studentId": student_id, "schoolId": school_id, "subjectCode": subject_code},
+        )
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def get_ai_diagnosis_month(self, student_id: str, school_id: str, subject_code: str) -> dict[str, Any]:
+        payload = self._parent_report_get(
+            "aiDiagnose/getStuErrorQuestionSummaryBySubjectAndMonth",
+            {"studentId": student_id, "schoolId": school_id, "subjectCode": subject_code},
+        )
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def get_ai_diagnosis_semester(self, student_id: str, school_id: str, subject_code: str) -> dict[str, Any]:
+        payload = self._parent_report_get(
+            "aiDiagnose/getStuErrorQuestionSummaryBySubjectAndSemester",
+            {"studentId": student_id, "schoolId": school_id, "subjectCode": subject_code},
+        )
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def get_ai_plan_weeks(self, student_id: str, school_id: str) -> dict[str, Any]:
+        payload = self._parent_report_get(
+            "aiplanning/getCurrentStudyYearWeekList",
+            {"studentId": student_id, "schoolId": school_id},
+        )
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def get_ai_plan_state(self, student_id: str, school_id: str, subject_code: str, week: str, term: str) -> dict[str, Any]:
+        payload = self._parent_report_get(
+            "aiplanning/getLearningSituationChangeState",
+            {
+                "studentId": student_id,
+                "schoolId": school_id,
+                "subjectId": subject_code,
+                "natureWeek": week,
+                "term": term,
+            },
+        )
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def get_ai_plan_chapters(self, student_id: str, school_id: str, subject_code: str, week: str, term: str) -> list[dict[str, Any]]:
+        payload = self._parent_report_get(
+            "aiplanning/getSectionDimensionAndSavePlanContent",
+            {
+                "studentId": student_id,
+                "schoolId": school_id,
+                "subjectId": subject_code,
+                "natureWeek": week,
+                "term": term,
+            },
+        )
+        result = payload.get("result")
+        if not isinstance(result, list):
+            return []
+        return [row for row in result if isinstance(row, dict)]
+
+    def get_community_feed(self, page: int = 1, page_size: int = 10) -> list[dict[str, Any]]:
+        payload = self._raw_json(
+            "GET",
+            BASE_URL + "/container/app/sns/getHomeRCMD",
+            params={"pageIndex": page, "pageSize": page_size},
+            timeout=20,
+        )
+        if isinstance(payload, dict):
+            result = payload.get("result")
+            if isinstance(result, list):
+                return [row for row in result if isinstance(row, dict)]
+        return []
+
+    def get_message_has_new(self) -> list[dict[str, Any]]:
+        payload = self._raw_json("GET", BASE_URL + "/container/app/common/getMyHasNewMessages", timeout=20)
+        result = payload.get("result") if isinstance(payload, dict) else None
+        return [row for row in result if isinstance(row, dict)] if isinstance(result, list) else []
+
+    def get_notice_messages(self) -> list[dict[str, Any]]:
+        payload = self._raw_json("GET", BASE_URL + "/container/app/common/getMyNoticeMessageAll", timeout=20)
+        result = payload.get("result") if isinstance(payload, dict) else None
+        return [row for row in result if isinstance(row, dict)] if isinstance(result, list) else []
+
+    def get_activity_messages(self, page: int = 1, page_size: int = 20) -> list[dict[str, Any]]:
+        payload = self._raw_json(
+            "GET",
+            BASE_URL + "/container/app/common/getMyActivityMessagePager",
+            params={"pageIndex": page, "pageSize": page_size},
+            timeout=20,
+        )
+        result = payload.get("result") if isinstance(payload, dict) else None
+        if isinstance(result, dict):
+            result = result.get("list") or result.get("records") or result.get("items") or []
+        return [row for row in result if isinstance(row, dict)] if isinstance(result, list) else []
+
+    def get_sns_messages(self, page: int = 1, page_size: int = 20) -> list[dict[str, Any]]:
+        payload = self._raw_json(
+            "GET",
+            BASE_URL + "/container/app/sns/getMyMsg",
+            params={"pageIndex": page, "pageSize": page_size},
+            timeout=20,
+        )
+        result = payload.get("result") if isinstance(payload, dict) else None
+        if isinstance(result, dict):
+            result = result.get("list") or result.get("records") or result.get("items") or []
+        return [row for row in result if isinstance(row, dict)] if isinstance(result, list) else []
+
+    def get_bind_users(self) -> list[dict[str, Any]]:
+        payload = self._raw_json("GET", BASE_URL + "/container/app/center/getBindUsers", timeout=20)
+        result = payload.get("result") if isinstance(payload, dict) else None
+        return [row for row in result if isinstance(row, dict)] if isinstance(result, list) else []
+
+    def get_vip_status(self, student_id: str, school_id: str) -> dict[str, Any]:
+        payload = self._parent_report_get(
+            "pkgManage/queryUserVipStatus",
+            {"studentId": student_id, "schoolId": school_id},
+        )
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def _parent_errorbook_get(self, path: str, params: Optional[dict[str, Any]] = None, timeout: int = 20) -> dict[str, Any]:
+        """GET one ``api-parentErrorBook`` endpoint with the parent H5 token."""
+        payload = self._h5_request(
+            "GET",
+            PARENT_REPORT_BASE_URL + "/api-parentErrorBook/" + path.lstrip("/"),
+            params=params or {},
+            include_origin_key=True,
+            timeout=timeout,
+        )
+        return payload if isinstance(payload, dict) else {}
+
+    def get_phase_report(self, subject_code: str, student_id: str, school_id: str) -> dict[str, Any]:
+        """学情报告 → 阶段成效报告 overview for one subject."""
+        payload = self._parent_report_get(
+            "report/phasePractice/getReport",
+            {"subjectCode": subject_code, "studentId": student_id, "schoolId": school_id},
+        )
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def get_photo_correct_auth(self) -> list[dict[str, Any]]:
+        """Available photo-correct record sources (作业任意批改 / AI 错题本)."""
+        payload = self._parent_errorbook_get("any-homework-review/getPhotoCorrectAuth")
+        result = payload.get("result")
+        if not isinstance(result, list):
+            return []
+        return [row for row in result if isinstance(row, dict)]
+
+    def get_parent_academic_years(self) -> list[dict[str, Any]]:
+        """Academic years exposed to the parent H5 report pages."""
+        payload = self._h5_request(
+            "GET",
+            PARENT_REPORT_BASE_URL + "/zxbReport/base/common/academicYear",
+            include_origin_key=True,
+            timeout=20,
+        )
+        result = payload.get("result")
+        if not isinstance(result, list):
+            return []
+        return [row for row in result if isinstance(row, dict)]
+
+    def get_ai_correct_records(
+        self,
+        student_id: str,
+        subject_code: str,
+        cur_page: int = 1,
+        page_size: int = 20,
+        begin_ms: str = "",
+        end_ms: str = "",
+    ) -> list[dict[str, Any]]:
+        """AI 错题本 / 拍批记录 list (photoCorrectReport)."""
+        payload = self._parent_report_get(
+            "photoCorrectReport/getHomeworkList",
+            {
+                "studentId": student_id,
+                "subjectCode": subject_code,
+                "curPage": cur_page,
+                "pageSize": page_size,
+                "startSchoolYear": begin_ms,
+                "endSchoolYear": end_ms,
+            },
+        )
+        result = payload.get("result")
+        if not isinstance(result, list):
+            return []
+        return [row for row in result if isinstance(row, dict)]
+
+    def get_any_correct_records(
+        self,
+        student_id: str,
+        subject_code: str,
+        source_type: str,
+        page: int = 1,
+        page_size: int = 20,
+        begin_sec: int = 0,
+        end_sec: int = 0,
+    ) -> dict[str, Any]:
+        """任意批改 task list (any-homework-review/tasks/listTasks)."""
+        payload = self._parent_errorbook_get(
+            "any-homework-review/tasks/listTasks",
+            {
+                "studentId": student_id,
+                "subjectCode": subject_code,
+                "sourceType": source_type,
+                "pageIndex": page,
+                "pageSize": page_size,
+                "beginTime": begin_sec,
+                "endTime": end_sec,
+            },
+        )
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def get_photo_history(self, student_id: str, page_index: int = 1, page_size: int = 10) -> list[dict[str, Any]]:
+        """历史报告 list (photoCorrect/getStuHomeworkList, POST JSON)."""
+        payload = self._h5_request(
+            "POST",
+            PARENT_REPORT_BASE_URL + "/api-parentReport/photoCorrect/getStuHomeworkList",
+            json_body={"studentId": student_id, "pageIndex": page_index, "pageSize": page_size},
+            include_origin_key=True,
+            timeout=20,
+        )
+        result = payload.get("result")
+        if isinstance(result, list):
+            return [row for row in result if isinstance(row, dict)]
+        return []
+
+    def get_vocabulary_report(self, student_id: str, school_id: str) -> dict[str, Any]:
+        """英语词汇精准练 report list."""
+        payload = self._parent_report_get(
+            "vocabulary/report/vocabularyPrecisionPracticeList",
+            {"studentId": student_id, "schoolId": school_id},
+            timeout=25,
+        )
+        result = payload.get("result")
+        return result if isinstance(result, dict) else {}
+
     # ------------------------------------------------------------------ homework H5 endpoints (mhw.zhixue.com)
     def _mobile_headers(self) -> dict[str, str]:
         if not self.token:

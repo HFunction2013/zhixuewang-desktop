@@ -26,6 +26,7 @@
       </div>
     </div>
     <nav class="nav" id="nav">
+      <div class="nav-group-title">学习报告</div>
       <button class="nav-item active" data-view="overview">
         <svg viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
         <span>总览</span>
@@ -45,6 +46,43 @@
       <button class="nav-item" data-view="trends">
         <svg viewBox="0 0 24 24"><path d="M3.5 18.5l6-6 4 4L22 6.92 20.59 5.5l-7.09 7.99-4-4L2 17.09z"/></svg>
         <span>成绩趋势</span>
+      </button>
+      <div class="nav-group-title">手机版全部功能</div>
+      <button class="nav-item" data-view="aiDiagnosis">
+        <svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 2.4 1.2 4.5 3 5.7V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3c1.8-1.3 3-3.3 3-5.7a7 7 0 0 0-7-7zm-3 19h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-1z"/></svg>
+        <span>AI 诊断</span>
+      </button>
+      <button class="nav-item" data-view="aiPlan">
+        <svg viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V9h14v11zm-8-9H7v2h4v-2zm6 0h-4v2h4v-2zm-6 4H7v2h4v-2zm6 0h-4v2h4v-2z"/></svg>
+        <span>AI 规划</span>
+      </button>
+      <button class="nav-item" data-view="community">
+        <svg viewBox="0 0 24 24"><path d="M21 6h-2v9H6v2a1 1 0 0 0 1 1h9l4 4v-4a1 1 0 0 0 1-1V6zm-4-3H3a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h1v3l4-4h9a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1z"/></svg>
+        <span>互动社区</span>
+      </button>
+      <button class="nav-item" data-view="messages">
+        <svg viewBox="0 0 24 24"><path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z"/></svg>
+        <span>消息中心</span>
+      </button>
+      <button class="nav-item" data-view="phaseReport">
+        <svg viewBox="0 0 24 24"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2 4v2h10V7H7zm0 4v2h10v-2H7zm0 4v2h6v-2H7z"/></svg>
+        <span>阶段报告</span>
+      </button>
+      <button class="nav-item" data-view="photoRecords">
+        <svg viewBox="0 0 24 24"><path d="M9 3h6a1 1 0 0 1 1 1v1h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2V4a1 1 0 0 1 1-1zm0 3H6v12h12V6h-3v1H9V6zm-1 5h8v2H8v-2zm0 4h5v2H8v-2z"/></svg>
+        <span>拍批记录</span>
+      </button>
+      <button class="nav-item" data-view="photoHistory">
+        <svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 1 0 8.9 10.5h-2.05A7 7 0 1 1 13 5v4l5-4.5L13 0v3zm-1 5v5l4 2 .8-1.4-3.3-1.6V8H12z"/></svg>
+        <span>历史报告</span>
+      </button>
+      <button class="nav-item" data-view="vocabulary">
+        <svg viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm3 4v2h6V8H7zm0 4v2h10v-2H7zm0 4v2h8v-2H7z"/></svg>
+        <span>词汇巩固</span>
+      </button>
+      <button class="nav-item" data-view="profile">
+        <svg viewBox="0 0 24 24"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10zm0 2c-4.4 0-8 2.2-8 5v3h16v-3c0-2.8-3.6-5-8-5z"/></svg>
+        <span>我的</span>
       </button>
     </nav>
     <div class="sidebar-footer">
@@ -124,6 +162,7 @@
       <div class="toolbar">
         <div class="toolbar-info" id="examToolbarInfo"></div>
         <div class="toolbar-actions">
+          <input class="search-input" id="examSearch" placeholder="搜索考试名称">
           <button class="btn" id="exportExamXlsx">导出 Excel</button>
           <button class="btn" id="exportExamCsv">导出 CSV</button>
         </div>
@@ -144,6 +183,8 @@
       <div class="toolbar">
         <div class="toolbar-info" id="hwToolbarInfo"></div>
         <div class="toolbar-actions">
+          <input class="search-input" id="hwSearch" placeholder="搜索作业名称">
+          <select class="select" id="hwSubjectFilter"><option value="">全部科目</option></select>
           <button class="btn" id="exportHwXlsx">导出 Excel</button>
           <button class="btn" id="exportHwCsv">导出 CSV</button>
         </div>
@@ -190,6 +231,107 @@
         <div class="chart chart-lg" id="trendChart"></div>
       </div>
       <div class="stat-grid" id="trendStats"></div>
+    </section>
+
+    <!-- AI 诊断 -->
+    <section class="view" id="view-aiDiagnosis">
+      <div class="toolbar">
+        <div class="toolbar-info study-toolbar">
+          <select class="select" id="aiDiagSubject"></select>
+          <span class="score-muted" id="aiDiagHint">错题统计、薄弱知识点与近期作业/考试</span>
+        </div>
+        <div class="toolbar-actions">
+          <button class="btn" id="aiDiagRefresh">刷新诊断</button>
+        </div>
+      </div>
+      <div id="aiDiagContent"><div class="card"><div class="empty">正在加载 AI 诊断…</div></div></div>
+    </section>
+
+    <!-- AI 规划 -->
+    <section class="view" id="view-aiPlan">
+      <div class="toolbar">
+        <div class="toolbar-info study-toolbar">
+          <select class="select" id="aiPlanWeek"></select>
+          <select class="select" id="aiPlanSubject"></select>
+        </div>
+        <div class="toolbar-actions">
+          <button class="btn" id="aiPlanRefresh">刷新规划</button>
+        </div>
+      </div>
+      <div id="aiPlanContent"><div class="card"><div class="empty">正在加载 AI 规划…</div></div></div>
+    </section>
+
+    <!-- 互动社区 -->
+    <section class="view" id="view-community">
+      <div class="toolbar">
+        <div class="toolbar-info" id="communityHint">与手机端「互动」一致的智学网社区内容</div>
+        <div class="toolbar-actions">
+          <button class="btn" id="communityRefresh">刷新社区</button>
+        </div>
+      </div>
+      <div id="communityList"><div class="card"><div class="empty">正在加载社区内容…</div></div></div>
+    </section>
+
+    <!-- 消息中心 -->
+    <section class="view" id="view-messages">
+      <div class="toolbar">
+        <div class="toolbar-info" id="messagesHint">系统通知、活动消息与互动消息</div>
+        <div class="toolbar-actions">
+          <button class="btn" id="messagesRefresh">刷新消息</button>
+        </div>
+      </div>
+      <div id="messagesContent"><div class="card"><div class="empty">正在加载消息…</div></div></div>
+    </section>
+
+    <!-- 我的 -->
+    <section class="view" id="view-phaseReport">
+      <div class="toolbar">
+        <div class="toolbar-info" id="phaseHint">阶段成效报告 · 按科目查看作业/考试练习完成情况</div>
+        <div class="toolbar-actions">
+          <select id="phaseSubject" class="search-input" style="min-width:110px"></select>
+          <button class="btn" id="phaseRefresh">刷新报告</button>
+        </div>
+      </div>
+      <div id="phaseContent"><div class="card"><div class="empty">正在加载阶段报告…</div></div></div>
+    </section>
+    <section class="view" id="view-photoRecords">
+      <div class="toolbar">
+        <div class="toolbar-info" id="photoHint">拍批记录 · 任意作业与 AI 错题本批改记录</div>
+        <div class="toolbar-actions">
+          <select id="photoSource" class="search-input" style="min-width:120px"></select>
+          <select id="photoSubject" class="search-input" style="min-width:96px"></select>
+          <select id="photoYear" class="search-input" style="min-width:130px"></select>
+          <button class="btn" id="photoRefresh">刷新记录</button>
+        </div>
+      </div>
+      <div id="photoContent"><div class="card"><div class="empty">正在加载拍批记录…</div></div></div>
+    </section>
+    <section class="view" id="view-photoHistory">
+      <div class="toolbar">
+        <div class="toolbar-info" id="photoHistoryHint">历史报告 · 拍照批改历史正确率</div>
+        <div class="toolbar-actions">
+          <button class="btn" id="photoHistoryRefresh">刷新历史报告</button>
+        </div>
+      </div>
+      <div id="photoHistoryContent"><div class="card"><div class="empty">正在加载历史报告…</div></div></div>
+    </section>
+    <section class="view" id="view-vocabulary">
+      <div class="toolbar">
+        <div class="toolbar-info" id="vocabHint">词汇巩固 · 英语词汇精准练报告</div>
+        <div class="toolbar-actions">
+          <button class="btn" id="vocabRefresh">刷新词汇报告</button>
+        </div>
+      </div>
+      <div id="vocabContent"><div class="card"><div class="empty">正在加载词汇报告…</div></div></div>
+    </section>
+    <section class="view" id="view-profile">
+      <div class="toolbar">
+        <div class="toolbar-info" id="profileHint">账号、孩子绑定与优学计划状态</div>
+        <div class="toolbar-actions">
+          <button class="btn" id="profileRefresh">刷新</button>
+        </div>
+      </div>
+      <div id="profileContent"><div class="card"><div class="empty">正在加载个人信息…</div></div></div>
     </section>
   </main>
 </div>

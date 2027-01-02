@@ -139,6 +139,61 @@ class Handler(BaseHTTPRequestHandler):
                     self._fail("缺少参数 examId")
                     return
                 self._ok(service.get_homework_detail(exam_id, force=query.get("force") == "1"))
+            elif path == "/api/ai-diagnosis":
+                self._ok(
+                    service.get_ai_diagnosis(
+                        subject_code=query.get("subjectCode") or "",
+                        force=query.get("force") == "1",
+                    )
+                )
+            elif path == "/api/ai-plan":
+                self._ok(service.get_ai_plan(force=query.get("force") == "1"))
+            elif path == "/api/ai-plan/detail":
+                self._ok(
+                    service.get_ai_plan_detail(
+                        subject_code=query.get("subjectCode") or "",
+                        week=query.get("week") or "",
+                        force=query.get("force") == "1",
+                    )
+                )
+            elif path == "/api/community":
+                try:
+                    page = int(query.get("page") or "1")
+                except ValueError:
+                    page = 1
+                try:
+                    page_size = int(query.get("pageSize") or "10")
+                except ValueError:
+                    page_size = 10
+                self._ok(
+                    service.get_community_feed(
+                        page=max(1, page), page_size=max(1, min(50, page_size)), force=query.get("force") == "1"
+                    )
+                )
+            elif path == "/api/messages":
+                self._ok(service.get_messages(force=query.get("force") == "1"))
+            elif path == "/api/profile-extra":
+                self._ok(service.get_profile_extra(force=query.get("force") == "1"))
+            elif path == "/api/phase-report":
+                self._ok(
+                    service.get_phase_report(
+                        subject_code=query.get("subjectCode") or "",
+                        force=query.get("force") == "1",
+                    )
+                )
+            elif path == "/api/photo-records":
+                self._ok(
+                    service.get_photo_records(
+                        source_type=query.get("sourceType") or "",
+                        subject_code=query.get("subjectCode") or "",
+                        year_code=query.get("yearCode") or "",
+                        force=query.get("force") == "1",
+                    )
+                )
+            elif path == "/api/photo-history":
+                self._ok(service.get_photo_history(force=query.get("force") == "1"))
+            elif path == "/api/vocabulary":
+                self._ok(service.get_vocabulary(force=query.get("force") == "1"))
             else:
                 self._fail("接口不存在", 404)
         except AuthError as exc:

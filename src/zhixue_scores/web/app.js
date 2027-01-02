@@ -24,6 +24,27 @@ const state = {
   studyPaperCache: new Map(),
   hwDetailCache: new Map(),
   compPolishTab: 'suggestion',
+  examQuery: '',
+  hwQuery: '',
+  hwSubject: '',
+  aiDiag: null,
+  aiDiagSubject: '',
+  aiPlan: null,
+  aiPlanDetail: null,
+  aiPlanWeek: '',
+  aiPlanSubject: '',
+  community: null,
+  communityOpen: new Set(),
+  messages: null,
+  profileExtra: null,
+  phaseReport: null,
+  phaseSubject: '',
+  photoRecords: null,
+  photoSource: '',
+  photoSubject: '',
+  photoYear: '',
+  photoHistory: null,
+  vocabulary: null,
 };
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -380,9 +401,36 @@ async function switchChild(childId) {
     state.hwDetailCache.clear();
     state.studyReport = null;
     state.hwError = '';
+    state.aiDiag = null;
+    state.aiDiagSubject = '';
+    state.aiPlan = null;
+    state.aiPlanDetail = null;
+    state.aiPlanWeek = '';
+    state.aiPlanSubject = '';
+    state.community = null;
+    state.communityOpen.clear();
+    state.messages = null;
+    state.profileExtra = null;
+    state.phaseReport = null;
+    state.phaseSubject = '';
+    state.photoRecords = null;
+    state.photoSource = '';
+    state.photoSubject = '';
+    state.photoYear = '';
+    state.photoHistory = null;
+    state.vocabulary = null;
     renderHeader();
     toast(`已切换到 ${state.user.name || '所选孩子'}`, 'success');
     await loadData(true);
+    if (state.view === 'aiDiagnosis') ensureAiDiagnosis(true).then(renderAiDiagnosis);
+    if (state.view === 'aiPlan') ensureAiPlan(true).then(renderAiPlan);
+    if (state.view === 'community') ensureCommunity(true).then(renderCommunity);
+    if (state.view === 'messages') ensureMessages(true).then(renderMessages);
+    if (state.view === 'profile') ensureProfileExtra(true).then(renderProfile);
+    if (state.view === 'phaseReport') ensurePhaseReport(true).then(renderPhaseReport);
+    if (state.view === 'photoRecords') ensurePhotoRecords(true).then(renderPhotoRecords);
+    if (state.view === 'photoHistory') ensurePhotoHistory(true).then(renderPhotoHistory);
+    if (state.view === 'vocabulary') ensureVocabulary(true).then(renderVocabulary);
   } catch (e) {
     if (sel && state.user) sel.value = state.user.childId || '';
     if (e.auth) { showLogin('登录状态已失效，请重新登录'); return; }
@@ -392,7 +440,11 @@ async function switchChild(childId) {
   }
 }
 
-const VIEW_TITLES = { overview: '总览', exams: '考试', homeworks: '作业', study: '学情报告', trends: '成绩趋势' };
+const VIEW_TITLES = {
+  overview: '总览', exams: '考试', homeworks: '作业', study: '学情报告', trends: '成绩趋势',
+  aiDiagnosis: 'AI 诊断', aiPlan: 'AI 规划', community: '互动社区', messages: '消息中心', profile: '我的',
+  phaseReport: '阶段报告', photoRecords: '拍批记录', photoHistory: '历史报告', vocabulary: '词汇巩固',
+};
 
 function setView(name) {
   if (!VIEW_TITLES[name]) return;
@@ -401,8 +453,19 @@ function setView(name) {
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
   $('#pageTitle').textContent = VIEW_TITLES[name];
   if (name === 'overview') renderOverview();
+  if (name === 'exams') renderExams();
+  if (name === 'homeworks') renderHomeworks();
   if (name === 'study') openStudyView();
   if (name === 'trends') ensureTrends().then(() => renderTrends());
+  if (name === 'aiDiagnosis') ensureAiDiagnosis(false).then(renderAiDiagnosis);
+  if (name === 'aiPlan') ensureAiPlan(false).then(renderAiPlan);
+  if (name === 'community') ensureCommunity(false).then(renderCommunity);
+  if (name === 'messages') ensureMessages(false).then(renderMessages);
+  if (name === 'profile') ensureProfileExtra(false).then(renderProfile);
+  if (name === 'phaseReport') ensurePhaseReport(false).then(renderPhaseReport);
+  if (name === 'photoRecords') ensurePhotoRecords(false).then(renderPhotoRecords);
+  if (name === 'photoHistory') ensurePhotoHistory(false).then(renderPhotoHistory);
+  if (name === 'vocabulary') ensureVocabulary(false).then(renderVocabulary);
 }
 
 /* ------------------------------------------------------------------ charts */
@@ -615,13 +678,16 @@ function renderOverview() {
 
 /* ------------------------------------------------------------------ exams table */
 function renderExams() {
-  const exams = (state.exams && state.exams.items) || [];
+  const all = (state.exams && state.exams.items) || [];
+  const q = state.examQuery.trim().toLowerCase();
+  const rows = all.map((e, i) => ({ e, i })).filter(({ e }) => !q || String(e.name || '').toLowerCase().includes(q));
+  const exams = rows.map((r) => r.e);
   $('#examToolbarInfo').textContent = state.exams
-    ? `共 ${exams.length} 次考试 · 最近同步 ${fmtTime(state.exams.updatedAt)}`
+    ? `共 ${all.length} 次考试${q ? ` · 筛选出 ${exams.length} 条` : ''} · 最近同步 ${fmtTime(state.exams.updatedAt)}`
     : '正在加载…';
   $('#examEmpty').classList.toggle('hidden', exams.length > 0);
-  $('#examEmpty').textContent = state.exams ? '还没有考试记录' : '正在加载考试数据…';
-  $('#examTableBody').innerHTML = exams.map((e, i) => `
+  $('#examEmpty').textContent = state.exams ? (q ? '没有匹配的考试' : '还没有考试记录') : '正在加载考试数据…';
+  $('#examTableBody').innerHTML = rows.map(({ e, i }) => `
     <tr class="clickable" data-exam-index="${i}">
       <td>
         <div class="cell-title">${esc(e.name)}</div>
@@ -637,12 +703,27 @@ function renderExams() {
 }
 
 function renderHomeworks() {
-  const hws = (state.homeworks && state.homeworks.items) || [];
+  const all = (state.homeworks && state.homeworks.items) || [];
+  const subjSel = $('#hwSubjectFilter');
+  if (subjSel) {
+    const subjects = Array.from(new Set(all.map((h) => h.subject).filter(Boolean))).sort();
+    const cur = state.hwSubject;
+    subjSel.innerHTML = '<option value="">全部科目</option>' + subjects.map((s) => `<option value="${esc(s)}"${s === cur ? ' selected' : ''}>${esc(s)}</option>`).join('');
+    subjSel.value = subjects.includes(cur) ? cur : '';
+  }
+  const q = state.hwQuery.trim().toLowerCase();
+  const subj = state.hwSubject;
+  const rows = all.map((h, i) => ({ h, i })).filter(({ h }) => {
+    if (subj && h.subject !== subj) return false;
+    if (q && !String(h.name || '').toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const hws = rows.map((r) => r.h);
   const info = $('#hwToolbarInfo');
   if (state.hwError && !state.homeworks) {
     info.textContent = `作业数据获取失败：${state.hwError}`;
   } else if (state.homeworks) {
-    info.textContent = `共 ${hws.length} 次作业 · 最近同步 ${fmtTime(state.homeworks.updatedAt)}`;
+    info.textContent = `共 ${all.length} 次作业${(q || subj) ? ` · 筛选出 ${hws.length} 条` : ''} · 最近同步 ${fmtTime(state.homeworks.updatedAt)}`;
   } else {
     info.textContent = '正在加载…';
   }
@@ -650,8 +731,8 @@ function renderHomeworks() {
   empty.classList.toggle('hidden', hws.length > 0);
   empty.textContent = state.hwError && !state.homeworks
     ? `作业数据获取失败：${state.hwError}`
-    : (state.homeworks ? '还没有作业记录' : '正在加载作业数据…');
-  $('#hwTableBody').innerHTML = hws.map((h, i) => `
+    : (state.homeworks ? ((q || subj) ? '没有匹配的作业' : '还没有作业记录') : '正在加载作业数据…');
+  $('#hwTableBody').innerHTML = rows.map(({ h, i }) => `
     <tr class="clickable" data-hw-index="${i}">
       <td>
         <div class="cell-title">${esc(h.name)}</div>
@@ -1489,6 +1570,486 @@ async function doExport(kind, format) {
   }
 }
 
+/* ------------------------------------------------------------------ mobile modules */
+function fmtDateMs(ms) {
+  if (!ms) return '—';
+  const n = Number(ms);
+  const d = new Date(n > 1e12 ? n : n * 1000);
+  if (Number.isNaN(d.getTime())) return '—';
+  const p = (x) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function moduleError(text) {
+  return `<div class="card"><div class="empty">${esc(text)}</div></div>`;
+}
+
+async function ensureAiDiagnosis(force = false) {
+  if (state.aiDiag && !force && !state.aiDiag.error) return state.aiDiag;
+  const q = new URLSearchParams();
+  if (state.aiDiagSubject) q.set('subjectCode', state.aiDiagSubject);
+  if (force) q.set('force', '1');
+  try {
+    const data = await api('/api/ai-diagnosis?' + q.toString());
+    state.aiDiag = data;
+    state.aiDiagSubject = data.subjectCode || state.aiDiagSubject;
+    return data;
+  } catch (e) {
+    if (e.auth) { showLogin('登录状态已失效，请重新登录'); return null; }
+    state.aiDiag = { error: e.message || 'AI 诊断加载失败' };
+    return state.aiDiag;
+  }
+}
+
+function weakPointsHtml(points) {
+  if (!points || !points.length) return '<span class="score-muted">暂无薄弱知识点</span>';
+  return points.map((p) => {
+    const val = p.value === null || p.value === undefined ? '' : ` · 掌握 ${Math.round(Number(p.value) * 100)}%`;
+    return `<span class="weak-chip">${esc(p.name)}${val}</span>`;
+  }).join('');
+}
+
+function errorBarsHtml(counts, unit = '道') {
+  if (!counts || !counts.length) return '<div class="score-muted">暂无趋势数据</div>';
+  const max = Math.max(1, ...counts.map((c) => Number(c.count) || 0));
+  return counts.map((c) => {
+    const w = Math.max(2, Math.round((Number(c.count) || 0) / max * 100));
+    return `<div class="diag-bar-row">
+      <span class="diag-bar-label">${esc(c.period)}</span>
+      <div class="diag-bar"><i style="width:${w}%"></i></div>
+      <b>${c.count}${unit}</b>
+      <em>平均 ${c.avgCount}${unit}</em>
+    </div>`;
+  }).join('');
+}
+
+function renderAiDiagnosis() {
+  const box = $('#aiDiagContent');
+  const d = state.aiDiag;
+  if (!d) return;
+  if (d.error) { box.innerHTML = moduleError('AI 诊断加载失败：' + d.error); return; }
+  const sel = $('#aiDiagSubject');
+  if (sel && Array.isArray(d.subjects)) {
+    sel.innerHTML = d.subjects.map((s) => `<option value="${esc(s.code)}">${esc(s.name)}</option>`).join('');
+    sel.value = d.subjectCode || '';
+  }
+  const ov = d.overview || {};
+  const sem = d.semester || {};
+  const trend = sem.trend || {};
+  const months = d.months || [];
+  const recent = ov.recentExams || [];
+  const hint = $('#aiDiagHint');
+  if (hint) hint.textContent = `${d.subjectName || ''} · ${ov.term || ''} · ${ov.region || ''} · 更新时间 ${ov.timeStamp || '—'}`;
+  const overviewCards = `
+    <div class="stat-grid diag-stats">
+      <div class="stat-card"><div class="stat-label">近期作业</div><div class="stat-value">${ov.hwNum ?? 0}<small> 次</small></div><div class="stat-foot">已参与统计的作业</div></div>
+      <div class="stat-card"><div class="stat-label">近期考试</div><div class="stat-value">${ov.examNum ?? 0}<small> 次</small></div><div class="stat-foot">已参与统计的考试</div></div>
+      <div class="stat-card accent"><div class="stat-label">本学期错题</div><div class="stat-value">${trend.total ?? 0}<small> 道</small></div><div class="stat-foot">共作答 ${trend.topicTotal ?? 0} 题 · 等级 ${esc(trend.levelLabel || '—')}</div></div>
+      <div class="stat-card"><div class="stat-label">待巩固考点</div><div class="stat-value">${ov.examPointNum ?? 0}<small> 个</small></div><div class="stat-foot">近一周新增错题 ${ov.incErrorTopicNum ?? 0} 道</div></div>
+    </div>`;
+  const semHtml = `
+    <div class="card">
+      <div class="card-head"><h3>${esc(sem.semester || '本学期')}错题概览</h3><span class="card-note">${esc(sem.studentName || '')}</span></div>
+      <div class="diag-sem-head">
+        <span class="level-badge level-${esc(trend.levelCode || 'none')}">${esc(trend.levelLabel || '暂无等级')}</span>
+        <span class="score-muted">错题 ${trend.total ?? 0} / 作答 ${trend.topicTotal ?? 0}</span>
+      </div>
+      <div class="diag-bars">${errorBarsHtml(trend.counts || [])}</div>
+      <div class="weak-list">${weakPointsHtml(trend.weakPoints || [])}</div>
+    </div>`;
+  const monthsHtml = months.length ? months.map((m) => {
+    const t = m.trend || {};
+    return `<div class="card month-card">
+      <div class="card-head"><h3>${esc(m.month || '')} 月度诊断</h3><span class="level-badge level-${esc(t.levelCode || 'none')}">${esc(t.levelLabel || '')}</span></div>
+      <div class="month-meta"><b>${t.total ?? 0}</b> 道错题 / 共作答 ${t.topicTotal ?? 0} 题</div>
+      <div class="diag-bars">${errorBarsHtml(t.counts || [])}</div>
+      <div class="weak-list">${weakPointsHtml(t.weakPoints || [])}</div>
+    </div>`;
+  }).join('') : '<div class="card"><div class="empty">暂无月度诊断数据</div></div>';
+  const recentHtml = recent.length ? `
+    <div class="card table-card">
+      <div class="card-head"><h3>近期考试 / 作业</h3><span class="card-note">共 ${recent.length} 条</span></div>
+      <table class="table">
+        <thead><tr><th>名称</th><th>类型</th><th>时间</th></tr></thead>
+        <tbody>${recent.map((r) => `<tr><td>${esc(r.name)}</td><td><span class="tag ${r.type === 'exam' ? '' : 'gray'}">${esc(r.typeName)}</span></td><td class="score-muted">${esc(r.time || '—')}</td></tr>`).join('')}</tbody>
+      </table>
+    </div>` : '<div class="card"><div class="empty">该科目暂无近期考试或作业</div></div>';
+  const strong = ov.hfExamPointList && ov.hfExamPointList.length
+    ? `<div class="card"><div class="card-head"><h3>优势考点</h3><span class="card-note">近期掌握较好</span></div><div class="weak-list">${ov.hfExamPointList.map((x) => `<span class="weak-chip good-chip">${esc(x)}</span>`).join('')}</div></div>`
+    : '';
+  box.innerHTML = overviewCards + semHtml + strong + `<div class="grid-2">${monthsHtml}</div>` + recentHtml;
+}
+
+async function ensureAiPlan(force = false) {
+  try {
+    if (!state.aiPlan || force) {
+      const data = await api('/api/ai-plan' + (force ? '?force=1' : ''));
+      state.aiPlan = data;
+      if (!state.aiPlanWeek) state.aiPlanWeek = data.defaultWeek || '';
+      const subjects = data.subjects || [];
+      if (!state.aiPlanSubject || !subjects.some((s) => s.code === state.aiPlanSubject)) {
+        state.aiPlanSubject = subjects.some((s) => s.code === '02') ? '02' : ((subjects[0] && subjects[0].code) || '');
+      }
+    }
+    const week = state.aiPlanWeek || state.aiPlan.defaultWeek || '';
+    const subj = state.aiPlanSubject || '';
+    const stale = !state.aiPlanDetail || state.aiPlanDetail.week !== week || state.aiPlanDetail.subjectCode !== subj;
+    if (force || stale) {
+      const q = new URLSearchParams({ subjectCode: subj, week });
+      if (force) q.set('force', '1');
+      state.aiPlanDetail = await api('/api/ai-plan/detail?' + q.toString());
+    }
+    return state.aiPlan;
+  } catch (e) {
+    if (e.auth) { showLogin('登录状态已失效，请重新登录'); return null; }
+    state.aiPlan = { error: e.message || 'AI 规划加载失败' };
+    return state.aiPlan;
+  }
+}
+
+function renderAiPlan() {
+  const box = $('#aiPlanContent');
+  const plan = state.aiPlan;
+  if (!plan) return;
+  if (plan.error) { box.innerHTML = moduleError('AI 规划加载失败：' + plan.error); return; }
+  const weekSel = $('#aiPlanWeek');
+  const subjSel = $('#aiPlanSubject');
+  if (weekSel) {
+    weekSel.innerHTML = (plan.weeks || []).map((w) => `<option value="${esc(w.weekStart)}">${esc(w.label || '')}（${esc(w.weekStart)} ~ ${esc(w.weekEnd)}）</option>`).join('');
+    weekSel.value = state.aiPlanWeek || plan.defaultWeek || '';
+  }
+  if (subjSel) {
+    subjSel.innerHTML = (plan.subjects || []).map((s) => `<option value="${esc(s.code)}">${esc(s.name)}</option>`).join('');
+    subjSel.value = state.aiPlanSubject || '';
+  }
+  const d = state.aiPlanDetail;
+  if (!d) { box.innerHTML = '<div class="card"><div class="empty">正在加载本周规划…</div></div>'; return; }
+  const statusMap = { noStudyStatus: '未开始', studying: '学习中', finished: '已完成' };
+  const status = statusMap[d.state && d.state.currentStudyStatus] || (d.state && d.state.studyStatus ? '已开始' : '未开始');
+  const head = `<div class="card">
+    <div class="card-head"><h3>${esc(d.subjectName || '')} · ${esc(d.weekLabel || d.week || '')}</h3><span class="tag ${d.state && d.state.studyStatus ? '' : 'gray'}">${esc(status)}</span></div>
+    <div class="score-muted">学期范围：${esc(plan.beginTime || '')} ~ ${esc(plan.endTime || '')}</div>
+  </div>`;
+  const chapters = d.chapters || [];
+  let body;
+  if (!chapters.length) {
+    body = `<div class="card"><div class="empty">${esc(d.notice || '该周暂未生成 AI 学习规划')}</div></div>`;
+  } else {
+    body = chapters.map((ch) => {
+      const pts = (ch.points || []).map((p) => `<div class="plan-point">
+          <div><b>${esc(p.knowledgeName || '未命名考点')}</b>${p.hasResource ? '<span class="tag gray">有学习资源</span>' : ''}</div>
+          <span class="score-muted">${esc(p.studyStatus === '2' ? '已学完' : (p.studyStatus === '1' ? '学习中' : '未开始'))}${p.recommendTime ? ' · 推荐 ' + esc(p.recommendTime) : ''}</span>
+        </div>`).join('');
+      return `<div class="card plan-card">
+        <div class="card-head"><h3>${esc(ch.resourceName || '学习章节')}</h3><span class="card-note">${ch.duration ? '预计 ' + esc(ch.duration) : ''}</span></div>
+        <div class="plan-points">${pts || '<span class="score-muted">暂无考点</span>'}</div>
+      </div>`;
+    }).join('');
+  }
+  box.innerHTML = head + body;
+}
+
+async function ensureCommunity(force = false) {
+  if (state.community && !force && !state.community.error) return state.community;
+  try {
+    state.community = await api('/api/community?page=1&pageSize=10' + (force ? '&force=1' : ''));
+    return state.community;
+  } catch (e) {
+    if (e.auth) { showLogin('登录状态已失效，请重新登录'); return null; }
+    state.community = { error: e.message || '社区加载失败' };
+    return state.community;
+  }
+}
+
+function renderCommunity() {
+  const box = $('#communityList');
+  const d = state.community;
+  if (!d) return;
+  if (d.error) { box.innerHTML = moduleError('社区加载失败：' + d.error); return; }
+  const items = d.items || [];
+  const hint = $('#communityHint');
+  if (hint) hint.textContent = `智学网互动社区 · 共 ${items.length} 条推荐内容 · 最近同步 ${fmtTime(d.updatedAt)}`;
+  if (!items.length) { box.innerHTML = moduleError('社区暂无内容'); return; }
+  box.innerHTML = items.map((p) => {
+    const open = state.communityOpen.has(p.id);
+    const imgs = (p.images || []).slice(0, 3).map((u) => `<img class="post-img" src="${esc(u)}" data-zoom="${esc(u)}" alt="帖子图片" loading="lazy">`).join('');
+    return `<article class="card post-card">
+      <div class="post-head">
+        <span class="tag">${esc(p.boardName || '推荐')}</span>
+        <span class="score-muted">${esc(p.author || '智学网')} · ${fmtDateMs(p.createTime)}</span>
+      </div>
+      <h3 class="post-title">${esc(p.title || '无标题')}</h3>
+      ${open ? `<div class="post-body">${esc(p.body || p.summary || '')}</div>` : `<div class="post-summary">${esc(p.summary || '')}</div>`}
+      ${imgs ? `<div class="post-images">${imgs}</div>` : ''}
+      <div class="post-foot">
+        <span>赞 ${p.likeCount} · 评论 ${p.commentCount} · 浏览 ${p.viewCount}</span>
+        <button class="link-btn" data-post-toggle="${esc(p.id)}">${open ? '收起' : '展开全文'}</button>
+      </div>
+    </article>`;
+  }).join('');
+}
+
+async function ensureMessages(force = false) {
+  if (state.messages && !force && !state.messages.error) return state.messages;
+  try {
+    state.messages = await api('/api/messages' + (force ? '?force=1' : ''));
+    return state.messages;
+  } catch (e) {
+    if (e.auth) { showLogin('登录状态已失效，请重新登录'); return null; }
+    state.messages = { error: e.message || '消息加载失败' };
+    return state.messages;
+  }
+}
+
+function messageRowsHtml(rows) {
+  if (!rows || !rows.length) return '<div class="empty">暂无消息</div>';
+  return rows.map((m) => `<div class="msg-item ${m.read ? 'read' : ''}">
+    <div class="msg-dot"></div>
+    <div class="msg-main"><div class="msg-title">${esc(m.title || '消息通知')}</div>${m.content ? `<div class="msg-body">${esc(m.content)}</div>` : ''}</div>
+    <div class="msg-time score-muted">${m.time ? fmtDateMs(m.time) : esc(m.timeText || '')}</div>
+  </div>`).join('');
+}
+
+function renderMessages() {
+  const box = $('#messagesContent');
+  const d = state.messages;
+  if (!d) return;
+  if (d.error) { box.innerHTML = moduleError('消息加载失败：' + d.error); return; }
+  const summary = d.summary || {};
+  const hint = $('#messagesHint');
+  if (hint) hint.textContent = `消息中心 · 最近同步 ${fmtTime(d.updatedAt)}`;
+  const pill = (label, key) => `<span class="msg-pill ${summary[key] ? 'has-new' : ''}">${label}${summary[key] ? ' · 有新消息' : ''}</span>`;
+  box.innerHTML = `
+    <div class="msg-pills">${pill('系统通知', 'noticeMessage')}${pill('活动消息', 'activityMessage')}${pill('互动消息', 'message')}</div>
+    <div class="grid-2 msg-grid">
+      <div class="card"><div class="card-head"><h3>系统通知</h3><span class="card-note">${(d.notice || []).length} 条</span></div>${messageRowsHtml(d.notice || [])}</div>
+      <div class="card"><div class="card-head"><h3>活动消息</h3><span class="card-note">${(d.activity || []).length} 条</span></div>${messageRowsHtml(d.activity || [])}</div>
+      <div class="card"><div class="card-head"><h3>互动消息</h3><span class="card-note">${(d.sns || []).length} 条</span></div>${messageRowsHtml(d.sns || [])}</div>
+    </div>`;
+}
+
+async function ensureProfileExtra(force = false) {
+  if (state.profileExtra && !force && !state.profileExtra.error) return state.profileExtra;
+  try {
+    state.profileExtra = await api('/api/profile-extra' + (force ? '?force=1' : ''));
+    return state.profileExtra;
+  } catch (e) {
+    if (e.auth) { showLogin('登录状态已失效，请重新登录'); return null; }
+    state.profileExtra = { error: e.message || '个人信息加载失败' };
+    return state.profileExtra;
+  }
+}
+
+function renderProfile() {
+  const box = $('#profileContent');
+  const d = state.profileExtra;
+  if (!d) return;
+  if (d.error) { box.innerHTML = moduleError('个人信息加载失败：' + d.error); return; }
+  const acc = d.account || {};
+  const vip = d.vip || {};
+  const children = d.children || [];
+  const roleLabel = acc.role === 'parent' ? '家长账号' : '学生账号';
+  const childHtml = children.map((c) => `<div class="child-card ${c.current ? 'current' : ''}">
+      <div class="avatar">${esc((c.name || '学').slice(0, 1))}</div>
+      <div class="child-info">
+        <div class="child-name">${esc(c.name || '孩子')}${c.current ? '<span class="tag">当前</span>' : ''}</div>
+        <div class="score-muted">${esc([c.school, c.gradeName, c.className].filter(Boolean).join(' · ') || '未绑定学校信息')}</div>
+      </div>
+      ${c.current ? '' : `<button class="btn" data-profile-child="${esc(c.id)}">切换</button>`}
+    </div>`).join('');
+  box.innerHTML = `
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head"><h3>账号信息</h3><span class="tag">${esc(roleLabel)}</span></div>
+        <div class="profile-row"><span>账号名称</span><b>${esc(acc.name || '—')}</b></div>
+        <div class="profile-row"><span>当前孩子</span><b>${esc(children.find((c) => c.current)?.name || '—')}</b></div>
+        <div class="profile-row"><span>学校</span><b>${esc(acc.school || '—')}</b></div>
+        <div class="profile-row"><span>年级班级</span><b>${esc([acc.gradeName, acc.className].filter(Boolean).join(' ') || '—')}</b></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>优学计划</h3><span class="tag ${vip.active ? '' : 'gray'}">${vip.active ? '已开通' : '未开通'}</span></div>
+        <div class="profile-row"><span>套餐</span><b>${esc(vip.pkgName || '暂无')}</b></div>
+        <div class="profile-row"><span>剩余天数</span><b>${vip.remainingDay === null || vip.remainingDay === undefined ? '—' : esc(vip.remainingDay) + ' 天'}</b></div>
+        <div class="profile-row"><span>到期时间</span><b>${esc(vip.endTime || '—')}</b></div>
+        <div class="score-muted" style="margin-top:10px">优学计划、订单与支付相关操作请在手机端完成；电脑端可查看当前状态。</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>已绑定孩子</h3><span class="card-note">${children.length} 个账号</span></div>
+      <div class="child-list">${childHtml || '<div class="empty">暂未绑定孩子</div>'}</div>
+    </div>`;
+}
+
+/* ------------------------------------------------------------------ extended mobile modules */
+async function ensurePhaseReport(force = false) {
+  const q = new URLSearchParams();
+  if (state.phaseSubject) q.set('subjectCode', state.phaseSubject);
+  if (force) q.set('force', '1');
+  try {
+    const data = await api('/api/phase-report' + (q.toString() ? '?' + q.toString() : ''));
+    state.phaseReport = data;
+    state.phaseSubject = data.subjectCode || state.phaseSubject;
+    return data;
+  } catch (e) {
+    if (e.auth) { showLogin('登录状态已失效，请重新登录'); return null; }
+    state.phaseReport = { error: e.message || '阶段报告加载失败' };
+    return state.phaseReport;
+  }
+}
+
+function pointChips(title, points, cls = '') {
+  if (!points || !points.length) return '';
+  return `<div class="card"><div class="card-head"><h3>${esc(title)}</h3><span class="card-note">${points.length} 个</span></div>
+    <div class="weak-list">${points.map((p) => `<span class="weak-chip ${cls}">${esc(p)}</span>`).join('')}</div></div>`;
+}
+
+function renderPhaseReport() {
+  const box = $('#phaseContent');
+  const d = state.phaseReport;
+  if (!d) return;
+  if (d.error) { box.innerHTML = moduleError('阶段报告加载失败：' + d.error); return; }
+  const sel = $('#phaseSubject');
+  if (sel && Array.isArray(d.subjects)) {
+    sel.innerHTML = d.subjects.map((s) => `<option value="${esc(s.code)}">${esc(s.name)}</option>`).join('');
+    sel.value = d.subjectCode || '';
+  }
+  const hint = $('#phaseHint');
+  if (hint) hint.textContent = `${d.subjectName || ''} · 阶段成效报告 · 最近同步 ${fmtTime(d.updatedAt)}`;
+  const stats = `
+    <div class="stat-grid diag-stats">
+      <div class="stat-card"><div class="stat-label">作业</div><div class="stat-value">${d.homeworkCount}<small> 次</small></div><div class="stat-foot">阶段内已布置作业</div></div>
+      <div class="stat-card"><div class="stat-label">考试</div><div class="stat-value">${d.examCount}<small> 次</small></div><div class="stat-foot">阶段内已参加考试</div></div>
+      <div class="stat-card accent"><div class="stat-label">个性化练习</div><div class="stat-value">${d.practiceCount}<small> 次</small></div><div class="stat-foot">班级练习 ${d.classPracticeCount} 次</div></div>
+      <div class="stat-card"><div class="stat-label">薄弱知识点</div><div class="stat-value">${d.weakPointCount}<small> 个</small></div><div class="stat-foot">已掌握 ${d.masteredPointCount} · 待攻克 ${d.remainingPointCount}</div></div>
+      <div class="stat-card"><div class="stat-label">建议练习</div><div class="stat-value">${d.suggestedPracticeCount}<small> 次</small></div><div class="stat-foot">${d.purchased ? '优学计划已开通' : '优学计划未开通'}</div></div>
+    </div>`;
+  const emptyNote = d.hasReportData ? '' : '<div class="card"><div class="empty">该科目暂无阶段报告数据，完成作业、考试或个性化练习后会自动生成</div></div>';
+  box.innerHTML = stats + emptyNote
+    + pointChips('薄弱知识点', d.weakPoints)
+    + pointChips('已掌握知识点', d.masteredPoints, 'good-chip')
+    + pointChips('预期提升知识点', d.expectedPoints);
+}
+
+async function ensurePhotoRecords(force = false) {
+  const q = new URLSearchParams();
+  if (state.photoSource) q.set('sourceType', state.photoSource);
+  if (state.photoSubject) q.set('subjectCode', state.photoSubject);
+  if (state.photoYear) q.set('yearCode', state.photoYear);
+  if (force) q.set('force', '1');
+  try {
+    const data = await api('/api/photo-records' + (q.toString() ? '?' + q.toString() : ''));
+    state.photoRecords = data;
+    state.photoSource = data.sourceType || state.photoSource;
+    state.photoSubject = data.subjectCode || state.photoSubject;
+    state.photoYear = data.yearCode || state.photoYear;
+    return data;
+  } catch (e) {
+    if (e.auth) { showLogin('登录状态已失效，请重新登录'); return null; }
+    state.photoRecords = { error: e.message || '拍批记录加载失败' };
+    return state.photoRecords;
+  }
+}
+
+function renderPhotoRecords() {
+  const box = $('#photoContent');
+  const d = state.photoRecords;
+  if (!d) return;
+  if (d.error) { box.innerHTML = moduleError('拍批记录加载失败：' + d.error); return; }
+  const fill = (sel, rows, valueKey, labelKey, current) => {
+    const el = $(sel);
+    if (!el || !Array.isArray(rows)) return;
+    el.innerHTML = rows.map((r) => `<option value="${esc(r[valueKey])}">${esc(r[labelKey])}</option>`).join('');
+    el.value = current || '';
+  };
+  fill('#photoSource', d.sources, 'id', 'title', d.sourceType);
+  fill('#photoSubject', d.subjects, 'code', 'name', d.subjectCode);
+  fill('#photoYear', d.years, 'code', 'name', d.yearCode);
+  const hint = $('#photoHint');
+  const sourceName = (d.sources || []).find((x) => x.id === d.sourceType)?.title || d.sourceType;
+  if (hint) hint.textContent = `${sourceName} · 共 ${d.total ?? (d.items || []).length} 条批改记录 · 最近同步 ${fmtTime(d.updatedAt)}`;
+  const items = d.items || [];
+  if (!items.length) {
+    box.innerHTML = `<div class="card"><div class="empty">暂无拍批记录${d.sourceType === 'PHOTO_GRADING_ERROR_BOOK' ? '（AI 错题本）' : '（任意作业）'}</div></div>`;
+    return;
+  }
+  box.innerHTML = `<div class="card table-card"><table class="table">
+    <thead><tr><th>名称</th><th>科目</th><th>时间</th><th>错题数</th><th>状态</th></tr></thead>
+    <tbody>${items.map((it) => `<tr>
+      <td>${esc(it.title)}</td><td>${esc(it.subject || it.subjectCode || '—')}</td>
+      <td class="score-muted">${esc(it.time || '—')}</td><td>${it.wrongCount}</td>
+      <td><span class="tag gray">${esc(it.status || '已完成')}</span></td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+async function ensurePhotoHistory(force = false) {
+  try {
+    const data = await api('/api/photo-history' + (force ? '?force=1' : ''));
+    state.photoHistory = data;
+    return data;
+  } catch (e) {
+    if (e.auth) { showLogin('登录状态已失效，请重新登录'); return null; }
+    state.photoHistory = { error: e.message || '历史报告加载失败' };
+    return state.photoHistory;
+  }
+}
+
+function renderPhotoHistory() {
+  const box = $('#photoHistoryContent');
+  const d = state.photoHistory;
+  if (!d) return;
+  if (d.error) { box.innerHTML = moduleError('历史报告加载失败：' + d.error); return; }
+  const hint = $('#photoHistoryHint');
+  if (hint) hint.textContent = `历史报告 · 共 ${(d.items || []).length} 条 · 最近同步 ${fmtTime(d.updatedAt)}`;
+  const items = d.items || [];
+  if (!items.length) { box.innerHTML = '<div class="card"><div class="empty">暂无历史报告</div></div>'; return; }
+  box.innerHTML = items.map((it) => {
+    const total = (it.rightCount || 0) + (it.wrongCount || 0);
+    const acc = total ? Math.round((it.rightCount || 0) / total * 100) : 0;
+    return `<div class="card post-card">
+      <div class="post-head"><span class="tag">历史报告</span><span class="score-muted">${esc(it.time || '—')}</span></div>
+      <h3 class="post-title">${esc(it.title)}</h3>
+      <div class="score-muted">正确 ${it.rightCount} 题 · 错误 ${it.wrongCount} 题 · 正确率 ${acc}%</div>
+    </div>`;
+  }).join('');
+}
+
+async function ensureVocabulary(force = false) {
+  try {
+    const data = await api('/api/vocabulary' + (force ? '?force=1' : ''));
+    state.vocabulary = data;
+    return data;
+  } catch (e) {
+    if (e.auth) { showLogin('登录状态已失效，请重新登录'); return null; }
+    state.vocabulary = { error: e.message || '词汇报告加载失败' };
+    return state.vocabulary;
+  }
+}
+
+function renderVocabulary() {
+  const box = $('#vocabContent');
+  const d = state.vocabulary;
+  if (!d) return;
+  if (d.error) { box.innerHTML = moduleError('词汇报告加载失败：' + d.error); return; }
+  const hint = $('#vocabHint');
+  if (hint) hint.textContent = `词汇巩固 · 未提交作业 ${d.unSubmittedCount} 次 · 最近同步 ${fmtTime(d.updatedAt)}`;
+  const months = d.months || [];
+  if (!months.length) {
+    box.innerHTML = `<div class="card"><div class="empty">暂无英语词汇精准练记录${d.unSubmittedCount ? `，有 ${d.unSubmittedCount} 次未提交` : ''}</div></div>`;
+    return;
+  }
+  box.innerHTML = months.map((m) => {
+    const title = m.month || m.name || m.monthName || '月度词汇练习';
+    const rows = Array.isArray(m.list) ? m.list : (Array.isArray(m.items) ? m.items : []);
+    const body = rows.length ? rows.map((r) => {
+      const name = r.homeworkName || r.name || r.title || '词汇练习';
+      const score = r.score ?? r.scoreRate ?? r.rate ?? '—';
+      const time = r.submitTime || r.createdAt || r.time || '';
+      return `<div class="plan-point"><div><b>${esc(name)}</b></div><span class="score-muted">${esc(time)} · ${esc(score)}</span></div>`;
+    }).join('') : '<span class="score-muted">本月暂无练习明细</span>';
+    return `<div class="card plan-card"><div class="card-head"><h3>${esc(title)}</h3><span class="card-note">${rows.length} 条</span></div><div class="plan-points">${body}</div></div>`;
+  }).join('');
+}
+
 /* ------------------------------------------------------------------ events */
 function bindEvents() {
   $$('#nav .nav-item').forEach((btn) => btn.addEventListener('click', () => setView(btn.dataset.view)));
@@ -1628,6 +2189,64 @@ function bindEvents() {
   $('#exportExamCsv').addEventListener('click', () => doExport('exams', 'csv'));
   $('#exportHwXlsx').addEventListener('click', () => doExport('homeworks', 'xlsx'));
   $('#exportHwCsv').addEventListener('click', () => doExport('homeworks', 'csv'));
+
+  // search / filters
+  $('#examSearch').addEventListener('input', (e) => { state.examQuery = e.target.value || ''; renderExams(); });
+  $('#hwSearch').addEventListener('input', (e) => { state.hwQuery = e.target.value || ''; renderHomeworks(); });
+  $('#hwSubjectFilter').addEventListener('change', (e) => { state.hwSubject = e.target.value || ''; renderHomeworks(); });
+
+  // mobile modules
+  $('#aiDiagSubject').addEventListener('change', (e) => {
+    state.aiDiagSubject = e.target.value || '';
+    state.aiDiag = null;
+    ensureAiDiagnosis(true).then(renderAiDiagnosis);
+  });
+  $('#aiDiagRefresh').addEventListener('click', () => ensureAiDiagnosis(true).then(renderAiDiagnosis));
+  $('#aiPlanWeek').addEventListener('change', (e) => {
+    state.aiPlanWeek = e.target.value || '';
+    ensureAiPlan(false).then(renderAiPlan);
+  });
+  $('#aiPlanSubject').addEventListener('change', (e) => {
+    state.aiPlanSubject = e.target.value || '';
+    ensureAiPlan(false).then(renderAiPlan);
+  });
+  $('#aiPlanRefresh').addEventListener('click', () => ensureAiPlan(true).then(renderAiPlan));
+  $('#communityRefresh').addEventListener('click', () => ensureCommunity(true).then(renderCommunity));
+  $('#messagesRefresh').addEventListener('click', () => ensureMessages(true).then(renderMessages));
+  $('#profileRefresh').addEventListener('click', () => ensureProfileExtra(true).then(renderProfile));
+  $('#phaseSubject').addEventListener('change', (e) => {
+    state.phaseSubject = e.target.value || '';
+    ensurePhaseReport(true).then(renderPhaseReport);
+  });
+  $('#phaseRefresh').addEventListener('click', () => ensurePhaseReport(true).then(renderPhaseReport));
+  $('#photoSource').addEventListener('change', (e) => {
+    state.photoSource = e.target.value || '';
+    ensurePhotoRecords(true).then(renderPhotoRecords);
+  });
+  $('#photoSubject').addEventListener('change', (e) => {
+    state.photoSubject = e.target.value || '';
+    ensurePhotoRecords(true).then(renderPhotoRecords);
+  });
+  $('#photoYear').addEventListener('change', (e) => {
+    state.photoYear = e.target.value || '';
+    ensurePhotoRecords(true).then(renderPhotoRecords);
+  });
+  $('#photoRefresh').addEventListener('click', () => ensurePhotoRecords(true).then(renderPhotoRecords));
+  $('#photoHistoryRefresh').addEventListener('click', () => ensurePhotoHistory(true).then(renderPhotoHistory));
+  $('#vocabRefresh').addEventListener('click', () => ensureVocabulary(true).then(renderVocabulary));
+
+  document.addEventListener('click', (ev) => {
+    const toggle = ev.target.closest('[data-post-toggle]');
+    if (toggle) {
+      const id = toggle.dataset.postToggle;
+      if (state.communityOpen.has(id)) state.communityOpen.delete(id);
+      else state.communityOpen.add(id);
+      renderCommunity();
+      return;
+    }
+    const childBtn = ev.target.closest('[data-profile-child]');
+    if (childBtn) switchChild(childBtn.dataset.profileChild);
+  });
 
   window.addEventListener('resize', () => {
     if (!window.echarts) return;
