@@ -5,8 +5,9 @@ import urllib.request
 
 import pytest
 
+from zhixue_scores.api_client import ZhixueError
 from zhixue_scores.server import start_server
-from zhixue_scores.service import ZhixueService
+from zhixue_scores.service import ZhixueService, normalize_parent_homework_score
 
 
 PARENT_USER = {
@@ -121,8 +122,38 @@ def test_homework_list_prefers_parent_report_and_maps_subjects(tmp_path):
     assert first["typeName"] == "作业"
     assert first["date"] == "2026-12-30"
     assert first["source"] == "parent_report"
-    assert first["score"] is None and first["standardScore"] is None
+    assert first["score"] == 19.0 and first["standardScore"] == 21.0 and first["rate"] == 90.5
+    assert first["error"] is None
     assert items[1]["subject"] == "数学"
+
+
+def test_parent_homework_score_uses_topic_standard_score_or_rate_fallback():
+    detail = {
+        "score": 19.0, "scoreRate": "90.5",
+        "userHomeworkTopicDetailList": [
+            {"studentScore": "10.0", "standardScore": "11.0"},
+            {"studentScore": "9.0", "standardScore": "10.0"},
+        ],
+    }
+    assert normalize_parent_homework_score({}, detail) == (19.0, 21.0, 90.5)
+    derived = {"score": 42.0, "scoreRate": "84.0", "userHomeworkTopicDetailList": [{"studentScore": "42.0"}]}
+    assert normalize_parent_homework_score({}, derived) == (42.0, 50.0, 84.0)
+    from_info = {"score": 26.0, "userHomeworkTopicDetailList": []}
+    assert normalize_parent_homework_score({"myMasterRate": "100.0"}, from_info) == (26.0, 26.0, 100.0)
+
+
+def test_parent_homework_list_stays_usable_when_score_detail_fails(tmp_path):
+    class DetailErrorClient(ParentHomeworkClient):
+        def get_homework_report_detail(self, *args, **kwargs):
+            raise ZhixueError("detail unavailable")
+
+    service = ZhixueService(tmp_path)
+    service.client = DetailErrorClient()
+    service.user = PARENT_USER
+    res = service.get_homeworks()
+    assert res["source"] == "parent_report"
+    assert [it["id"] for it in res["items"]] == ["hw-phy", "hw-math"]
+    assert res["items"][0]["score"] is None and res["items"][0].get("error") is None
 
 
 def test_parent_homework_report_and_detail(tmp_path):
@@ -301,6 +332,7 @@ def test_composition_homework_list_flags_and_report(tmp_path):
     assert res["source"] == "parent_report"
     item = res["items"][0]
     assert item["isComposition"] is True and item["subject"] == "语文"
+    assert item["score"] == 42.0 and item["standardScore"] == 50.0 and item["rate"] == 84.0
 
     report = service.get_study_report("hw-comp", "homework")
     assert report["compositionError"] == ""

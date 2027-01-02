@@ -1009,6 +1009,30 @@ def normalize_parent_homework_report(
     }
 
 
+def normalize_parent_homework_score(
+    info: Optional[dict[str, Any]], detail: Optional[dict[str, Any]]
+) -> tuple[Optional[float], Optional[float], Optional[float]]:
+    """Extract (score, standardScore, rate) from a parent 作业报告 detail payload."""
+    info = info if isinstance(info, dict) else {}
+    detail = detail if isinstance(detail, dict) else {}
+    topics = _parent_topics(detail)
+    score = _to_number(detail.get("score"))
+    if score is None:
+        score = _sum_known([t.get("score") for t in topics])
+    full = _sum_known([t.get("standardScore") for t in topics])
+    rate = _to_number(_first(detail, "scoreRate", "rightRate"))
+    if rate is None:
+        rate = _to_number(_first(info, "myMasterRate", "masterRate", "scoreRate"))
+    if rate is not None and rate <= 1:
+        rate = round(rate * 100, 1)
+    if score is not None and rate and rate > 0 and (full is None or full < score):
+        derived = score * 100 / rate
+        full = round(derived, 1) if abs(derived - round(derived)) > 0.05 else float(round(derived))
+    if rate is None:
+        rate = _rate(score, full)
+    return score, full, rate
+
+
 def normalize_parent_homework_detail(
     detail: dict[str, Any], info: Optional[dict[str, Any]] = None
 ) -> dict[str, Any]:
@@ -1611,6 +1635,32 @@ class ZhixueService:
             "studentToken": student_token,
         }
 
+    def _load_parent_homework_score(
+        self, client: ZhixueClient, ctx: Optional[dict[str, str]], item: dict[str, Any]
+    ) -> None:
+        """Fill score / standardScore / rate on a parent 作业报告 list row via its detail API."""
+        if not ctx or item.get("score") is not None:
+            return
+        getter = getattr(client, "get_homework_report_detail", None)
+        if not callable(getter):
+            return
+        try:
+            detail = getter(ctx["studentId"], ctx["schoolId"], item["id"], ctx.get("studentToken") or "") or {}
+        except AuthError:
+            raise
+        except ZhixueError as exc:
+            self.log.info("homework detail score unavailable for %s: %s", item.get("id"), exc)
+            return
+        if not isinstance(detail, dict) or not detail:
+            return
+        score, full, rate = normalize_parent_homework_score({}, detail)
+        if score is not None:
+            item["score"] = score
+        if full is not None:
+            item["standardScore"] = full
+        if rate is not None:
+            item["rate"] = rate
+
     def _parent_homework_rows(self, client: ZhixueClient) -> Optional[list[dict[str, Any]]]:
         """Homeworks from the parent H5 学情报告 → 作业报告 API (``migrate/homework``)."""
         marker = getattr(client, "get_report_user_info", None)
@@ -1786,9 +1836,16 @@ class ZhixueService:
                 if isinstance(row, dict) and row.get("hwId") and (row.get("classId") or row.get("stuHwId")):
                     it["hwParams"] = self._hw_params_of_row(row)
 
+        parent_ctx = (
+            self._parent_report_context(client)
+            if kind == "homework" and source == "parent_report" and items
+            else None
+        )
+
         def load(item: dict[str, Any]) -> dict[str, Any]:
             try:
                 if source == "parent_report":
+                    self._load_parent_homework_score(client, parent_ctx, item)
                     return item
                 if source == "mobile_hw":
                     self._load_mobile_homework_summary(client, item)
@@ -1826,7 +1883,8 @@ class ZhixueService:
                 item["error"] = str(exc)
             return item
 
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        workers = 8 if source == "parent_report" else 4
+        with ThreadPoolExecutor(max_workers=workers) as pool:
             items = list(pool.map(load, items))
 
         items.sort(key=lambda it: it["timestamp"], reverse=True)

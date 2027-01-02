@@ -17,8 +17,8 @@ Windows 桌面小工具：登录你自己的智学网账号，查看、趋势分
 - **家长账号切换孩子**：页头的孩子下拉框可切换当前孩子；切换时按手机 App 的做法调用 `GET /container/app/center/binds/setChangeChildren?userId=<孩子 id>` 让服务端切换当前孩子（学情报告接口会忽略 `childrenId` 参数，只返回服务端当前孩子的数据），切换后自动清空缓存并重新加载该孩子的考试 / 作业。
 - **考试 / 作业列表**：与手机端「学情报告」（H5 `www.zhixue.com/zxbReport/*`）一致：先取 `POST /zxbReport/base/common/academicYear` 的学年列表，再按学年分页调用 `POST /zxbReport/report/getPageAllExamList`（`reportType=exam|homework`，`startSchoolYear/endSchoolYear` 为学年起止毫秒时间戳）；无数据的学年返回 `40210` 按空处理。该接口不可用时自动回退旧的 `POST /zhixuebao/report/getPageAllExamList`。
 - **考试**：按时间倒序列出全部考试，点开可看总分、各科得分 / 满分 / 得分率 / 排名。
-- **作业**：列出全部作业及得分、科目、类型、得分率；
-  - **作业报告（家长端学情报告 → 作业报告）**：优先调用家长端 H5 `parentapp/htmHwReport` 的接口——`getUserInfo` 取当前孩子与学校，`getHomeworkList`（`ali-bg.zhixue.com/api-parentReport/migrate/homework`）按学年分页拉取日常作业列表（如八年级物理晚练、命题作文专题等），`getSupportSubject` 补全科目名；与手机端「学情报告 → 作业报告」页一致。该列表为空或不可用时自动回退下面的旧接口；
+- **作业**：列出全部作业及得分、满分、得分率、科目、类型；
+  - **作业报告（家长端学情报告 → 作业报告）**：优先调用家长端 H5 `parentapp/htmHwReport` 的接口——`getUserInfo` 取当前孩子与学校，`getHomeworkList`（`ali-bg.zhixue.com/api-parentReport/migrate/homework`）按学年分页拉取日常作业列表（如八年级物理晚练、命题作文专题等），`getSupportSubject` 补全科目名；与手机端「学情报告 → 作业报告」页一致。列表行本身不带分数，加载列表时按 `homeworkId` 并发调用 `getHomeworkReportDetail` 回填每条作业的**得分**（`score`）、**满分**（逐题 `standardScore` 汇总；缺失或小于得分时按 `score / scoreRate` 反推）与**得分率**（`scoreRate`，缺失时按得分 / 满分计算），首次全量加载约 10–15 秒，结果随列表写入本地缓存，后续启动直接读取缓存。该列表为空或不可用时自动回退下面的旧接口；
   - 同时会尝试旧版 App 的作业 H5 接口（`mhw.zhixue.com` 的 `stuapp/getStudentHomeWorkList` 与 `hwreport/student/studentReport`），把 `hwId / classId / stuHwId` 等参数合并进作业条目，用于旧版「作业学情报告」和逐题详情；该接口不可用时自动只用手机端主接口，不影响列表与得分；
   - 家长账号下的作业列表接口常返回 `40210`（未获取到考试数据），此时若作业 H5 列表正常应答但为 0 条，按「暂无作业」展示空列表，而不是报错。
 - **学情报告**（对齐智学网手机 App 的「学情报告」，数据全部来自手机端接口）：
